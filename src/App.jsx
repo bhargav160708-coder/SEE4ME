@@ -1,8 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
 import {
   ArrowLeft, ArrowRight, AudioLines, Camera, Check,
-  CircleHelp, Eye, FileText, HeartHandshake, LifeBuoy, LocateFixed,
-  House, List, LockKeyhole, Menu, MessageCircle, Mic, Navigation, Pause, Play, Send, ShieldCheck, Siren, Sparkles,
+  CircleHelp, Eye, FileText, LifeBuoy, LocateFixed,
+  House, List, LockKeyhole, Menu, MessageCircle, Mic, Navigation, Pause, Play, Send, ShieldCheck, Siren,
   Moon, RotateCcw, Square, Sun, Upload, Volume2, X,
 } from 'lucide-react'
 import {
@@ -13,46 +13,62 @@ import websiteKnowledge from './assistant/knowledge.js'
 import { getPageInstructions, getWelcomeInstructions } from './assistant/pageGuidance.js'
 import { resolveLocalGuideIntent } from './assistant/localGuide.js'
 import { createVoiceRecognitionController } from './assistant/voiceRecognition.js'
-import { resolveVoiceConsent, VOICE_COMMAND_GUIDANCE, VOICE_CONSENT_QUESTION } from './assistant/voiceGuidance.js'
+import { resolveVoiceConsent, VOICE_CONSENT_QUESTION } from './assistant/voiceGuidance.js'
+import * as cocoSsd from '@tensorflow-models/coco-ssd'
 import './App.css'
+
+let localVisionModelPromise
+
+function loadLocalVisionModel() {
+  if (!localVisionModelPromise) {
+    localVisionModelPromise = cocoSsd.load({ base: 'lite_mobilenet_v2' }).catch((error) => {
+      localVisionModelPromise = null
+      throw error
+    })
+  }
+  return localVisionModelPromise
+}
 
 const AssistantContext = createContext({
   openAssistant: () => {},
   startGuidedExperience: () => {},
+  homeContentUnlocked: false,
 })
 
 const pageInfo = Object.fromEntries(websiteKnowledge.map(({ path, name, purpose, actions }) =>
-  [path, [path === '/vision' ? 'Photo' : name, purpose, actions.join(' ')]]))
+  [path, path === '/'
+    ? ['Home', 'Explore SEE4ME tools and public information pages.', 'Open Photo, Text Reader, Voice Assistant, Navigation Assistance, Emergency SOS, About, Features, Dashboard, Help, Privacy, or Terms.']
+    : [path === '/vision' ? 'Photo' : name, purpose, actions.join(' ')]]))
 
-function spokenPageArrival(path) {
+function spokenPageArrival(path, destination = '') {
   const page = websiteKnowledge.find((entry) => entry.path === path)
   if (!page) return 'You are on the requested SEE4ME page.'
   const name = path === '/vision' ? 'Photo' : page.name
-  const voiceHints = {
-    '/': 'Say “open Photo”, “open directions”, or “what can I do here?”',
-    '/about': 'Say “open Features” or “go home”.',
-    '/features': 'Say “open Photo”, “open Text Reader”, or name another section.',
-    '/login': 'This is a sign-in preview; authentication is unavailable. Say “open registration” or “go home”.',
-    '/register': 'This is a registration preview; accounts are not created. Say “open sign in” or “go home”.',
-    '/forgot-password': 'Password recovery is a preview only. Say “open sign in” or “go home”.',
-    '/dashboard': 'Say “open Photo”, “open Text Reader”, or “open directions”.',
-    '/vision': 'Say “open camera”, then “take a picture” or “capture photo”. Image analysis is unavailable.',
-    '/reader': 'Use the labeled controls to add text and start reading; PDF and image OCR are unavailable.',
-    '/voice': 'Ask a website question or say “open” followed by a section name.',
-    '/navigation': 'Say “directions to” followed by a place, or “find my location”. No turn-by-turn guidance is provided.',
-    '/sos': 'This is a non-sending demonstration. Any SOS action requires explicit confirmation.',
-    '/profile': 'This profile is a non-saving preview. Say “open settings” or “go home”.',
-    '/settings': 'Use the labeled controls to adjust speech. Say “explain this page” for help.',
-    '/help': 'Say “what can I do here?” or name a section to open.',
-    '/privacy': 'Say “open terms”, “open help”, or “go home”.',
-    '/terms': 'Say “open privacy”, “open help”, or “go home”.',
-    '/admin': 'Admin tools are unavailable. Say “open dashboard” or “go home”.',
+  if (path === '/') {
+    return 'You’re on Home. You can ask me to open Photo, Text Reader, Navigation, or another section. What would you like to do?'
   }
-  return `You are on ${name}. ${page.purpose} ${voiceHints[path] || 'Say “what can I do here?” for options.'}`
+  if (path === '/vision') return 'You’re on Photo. Would you like to take a photo or upload an image? The browser can recognize some common objects, but it cannot assess hazards or safety.'
+  if (path === '/navigation') {
+    return destination
+      ? `You’re on Navigation. I prepared a Google Maps route for ${destination}. Use the Open Google Maps route link to continue; Maps provides any turn-by-turn guidance.`
+      : 'You’re on Navigation. Please say the place you want to go to. I can prepare a Google Maps link; Maps provides any turn-by-turn guidance.'
+  }
+  const shortGuidance = {
+    '/reader': 'Add or upload plain text, then ask me to read it aloud. Say “repeat”, “pause”, or “stop” to control reading.',
+    '/sos': 'This is a demo only and sends no alert. Opening it requires explicit confirmation.',
+    '/login': 'This sign-in preview is not connected. Do not enter a real password.',
+    '/register': 'This registration preview does not create an account. Do not enter real credentials.',
+    '/forgot-password': 'This recovery preview does not send email or change a password.',
+    '/profile': 'This profile preview does not save changes. Avoid entering sensitive information.',
+    '/settings': 'You can adjust speech speed or choose a system voice for this session.',
+    '/admin': 'Admin tools are unavailable in this public preview.',
+  }
+  const guidance = shortGuidance[path] || `${page.purpose} ${page.actions[0] ? `You can ${page.actions[0].toLowerCase()}.` : ''}`
+  return `You’re on ${name}. ${guidance} What would you like to do?`
 }
 
 const toolCards = [
-  { to: '/vision', icon: Eye, title: 'AI Vision Assistant', text: 'Preview an image and explore how image understanding will work.' },
+  { to: '/vision', icon: Eye, title: 'AI Vision Assistant', text: 'Recognize some common objects locally in an uploaded or captured image.' },
   { to: '/reader', icon: FileText, title: 'Text Reader', text: 'Listen to text files with controls powered by your browser.' },
   { to: '/voice', icon: AudioLines, title: 'Voice Assistant', text: 'Ask natural-language questions about SEE4ME by typing or speaking.' },
   { to: '/navigation', icon: Navigation, title: 'Navigation Assistance', text: 'Check location permission or open a destination in maps.' },
@@ -60,7 +76,7 @@ const toolCards = [
 ]
 
 function useSpeech() {
-  const [rate, setRate] = useState(0.9)
+  const [rate, setRate] = useState(0.85)
   const [voices, setVoices] = useState(() => window.speechSynthesis?.getVoices?.() || [])
   const [voiceURI, setVoiceURI] = useState('')
   useEffect(() => {
@@ -178,13 +194,16 @@ function Footer() {
   )
 }
 
-function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, lastExplanationRef, guidedStartRef }) {
+function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, lastExplanationRef, guidedStartRef, homeContentUnlocked, onVoiceConsentAccepted, showLauncher = true }) {
   const location = useLocation()
   const navigate = useNavigate()
   const launcherRef = useRef(null)
   const inputRef = useRef(null)
   const voiceStartRef = useRef(null)
+  const consentYesRef = useRef(null)
   const voiceControllerRef = useRef(null)
+  const pendingVoiceNavigationRef = useRef(null)
+  const speechOutputRef = useRef(speak)
   const submitQuestionRef = useRef(null)
   const requestInFlightRef = useRef(false)
   const lastFocusedControlRef = useRef('')
@@ -203,15 +222,23 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
   const [speechActive, setSpeechActive] = useState(false)
   const [lastResponse, setLastResponse] = useState('')
   const [pendingRoute, setPendingRoute] = useState(null)
-  const [awaitingVoiceConsent, setAwaitingVoiceConsent] = useState(false)
-  const [consentPromptReady, setConsentPromptReady] = useState(false)
   const [voiceCommandMode, setVoiceCommandMode] = useState(false)
   const [voiceConsentGranted, setVoiceConsentGranted] = useState(false)
-  const awaitingVoiceConsentRef = useRef(false)
+  const [microphoneGranted, setMicrophoneGranted] = useState(false)
+  const [awaitingVoiceConsent, setAwaitingVoiceConsent] = useState(false)
+  const [guidedConsentPending, setGuidedConsentPending] = useState(false)
+  const [guidedFlowStarted, setGuidedFlowStarted] = useState(false)
+  const [consentListening, setConsentListening] = useState(false)
   const voiceCommandModeRef = useRef(false)
   const voiceConsentGrantedRef = useRef(false)
+  const guidedConsentPendingRef = useRef(false)
+  const consentListeningRef = useRef(false)
+  const consentRetriesRef = useRef(0)
+  const consentAnswerHandlerRef = useRef(null)
+  const assistantResponseRef = useRef(null)
   const pendingDestinationRef = useRef(false)
   const commandRestartTimerRef = useRef(null)
+  const introductionFallbackTimerRef = useRef(null)
   const scheduleCommandRestartRef = useRef(null)
   const startListeningRef = useRef(null)
   const emptyTurnRetriesRef = useRef(0)
@@ -220,6 +247,16 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
   const setVoiceMode = useCallback((enabled) => {
     voiceCommandModeRef.current = enabled
     setVoiceCommandMode(enabled)
+  }, [])
+
+  useEffect(() => {
+    speechOutputRef.current = speak
+  }, [speak])
+
+  useEffect(() => () => {
+    if (introductionFallbackTimerRef.current !== null) {
+      window.clearTimeout(introductionFallbackTimerRef.current)
+    }
   }, [])
 
   const scheduleCommandRestart = useCallback((delay = 350) => {
@@ -272,41 +309,172 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     else inputRef.current?.focus()
   }, [open, mode, keyboardOpen])
 
-  const beginGuidedExperience = useCallback(() => {
-    const introduction = `${getWelcomeInstructions()} ${VOICE_CONSENT_QUESTION}`
-    awaitingVoiceConsentRef.current = true
-    setAwaitingVoiceConsent(true)
-    setConsentPromptReady(false)
+  const startConsentListening = useCallback(() => {
+    if (!guidedConsentPendingRef.current) return false
+    if (introductionFallbackTimerRef.current !== null) {
+      window.clearTimeout(introductionFallbackTimerRef.current)
+      introductionFallbackTimerRef.current = null
+    }
+    consentListeningRef.current = true
+    setConsentListening(true)
+    setAwaitingVoiceConsent(false)
+    setStatus('Listening for your yes or no. Your browser may ask for microphone permission.')
+    return voiceControllerRef.current?.start() || false
+  }, [])
+
+  const showConsentFallback = useCallback((message = '') => {
+    if (!guidedConsentPendingRef.current) return
+    consentListeningRef.current = false
+    setConsentListening(false)
     setVoiceMode(false)
-    setKeyboardOpen(true)
+    setSpeechActive(false)
+    setAwaitingVoiceConsent(true)
+    setStatus('Voice input is unavailable. Use the Yes or No buttons, or continue with the keyboard.')
+    if (message) setError(message)
+  }, [setVoiceMode])
+
+  const startIntroduction = useCallback(() => {
+    const welcome = getWelcomeInstructions()
+    let promptFinished = false
+    setVoiceMode(false)
+    setKeyboardOpen(false)
+    setSpeakReplies(true)
     setMode('voice')
     setOpen(true)
-    setMessages((current) => [...current, { role: 'assistant', content: introduction, local: true }])
-    setLastResponse(introduction)
-    lastExplanationRef.current = introduction
-    setStatus('Speaking the welcome introduction. Your microphone is off. You can answer yes or no by keyboard, or choose Answer by voice after the question.')
+    setMessages((current) => [...current, { role: 'assistant', content: `${welcome} ${VOICE_CONSENT_QUESTION}`, local: true }])
+    setLastResponse(VOICE_CONSENT_QUESTION)
+    lastExplanationRef.current = VOICE_CONSENT_QUESTION
+    setStatus('Speaking the welcome. The microphone is off.')
+    const clearFallbackTimer = () => {
+      if (introductionFallbackTimerRef.current !== null) {
+        window.clearTimeout(introductionFallbackTimerRef.current)
+        introductionFallbackTimerRef.current = null
+      }
+    }
+    const fallbackToButtons = (message = '') => {
+      if (promptFinished) return
+      promptFinished = true
+      clearFallbackTimer()
+      showConsentFallback(message)
+    }
+    const startConsentTurn = () => {
+      if (promptFinished) return
+      promptFinished = true
+      clearFallbackTimer()
+      startConsentListening()
+    }
+    const speakConsentQuestion = () => {
+      setLastResponse(VOICE_CONSENT_QUESTION)
+      setStatus('Asking whether you want voice commands.')
+      if (!speak(VOICE_CONSENT_QUESTION, {
+        onStart: () => setSpeechActive(true),
+        onEnd: startConsentTurn,
+        onError: (event) => {
+          const interrupted = event.error === 'canceled' || event.error === 'interrupted'
+          fallbackToButtons(interrupted ? '' : `The consent question could not be spoken: ${event.error}.`)
+        },
+      })) {
+        fallbackToButtons('Speech output is unavailable. Read the question, then choose Yes or No.')
+      }
+    }
 
-    if (!speak(introduction, {
+    introductionFallbackTimerRef.current = window.setTimeout(() => {
+      stop()
+      fallbackToButtons('Speech is taking too long. Read the welcome and choose Yes or No. The microphone is still off.')
+    }, 35000)
+
+    if (!speak(welcome, {
       onStart: () => setSpeechActive(true),
-      onEnd: () => {
-        setSpeechActive(false)
-        setConsentPromptReady(true)
-        setStatus('The guide is waiting for your yes or no. The microphone is still off.')
-      },
+      onEnd: speakConsentQuestion,
       onError: (event) => {
-        setSpeechActive(false)
-        setConsentPromptReady(true)
         const interrupted = event.error === 'canceled' || event.error === 'interrupted'
-        if (!interrupted) setError(`The introduction could not be spoken: ${event.error}. You can read it and answer by keyboard or voice.`)
-        setStatus(interrupted
-          ? 'The introduction stopped. You can read it and answer yes or no; the microphone is still off.'
-          : 'The guide is waiting for your yes or no. The microphone is still off.')
+        fallbackToButtons(interrupted ? '' : `The welcome could not be spoken: ${event.error}.`)
       },
     })) {
-      setConsentPromptReady(true)
-      setStatus('Read the welcome introduction and answer yes or no. The microphone is still off.')
+      fallbackToButtons('Speech output is unavailable. Read the welcome, then choose Yes or No.')
     }
-  }, [lastExplanationRef, setMode, setOpen, setVoiceMode, speak])
+  }, [lastExplanationRef, setMode, setOpen, setVoiceMode, showConsentFallback, speak, startConsentListening, stop])
+
+  const beginGuidedExperience = useCallback(() => {
+    if (guidedConsentPendingRef.current) return
+    consentRetriesRef.current = 0
+    guidedConsentPendingRef.current = true
+    setGuidedFlowStarted(true)
+    setGuidedConsentPending(true)
+    setAwaitingVoiceConsent(false)
+    setVoiceMode(false)
+    setMode('voice')
+    setKeyboardOpen(false)
+    setOpen(true)
+    setError('')
+    setStatus('Starting the introduction. The microphone remains off.')
+    startIntroduction()
+  }, [setMode, setOpen, setVoiceMode, startIntroduction])
+
+  const confirmVoiceConsent = () => {
+    if (!guidedConsentPendingRef.current) return
+    consentListeningRef.current = false
+    guidedConsentPendingRef.current = false
+    setGuidedConsentPending(false)
+    setAwaitingVoiceConsent(false)
+    setError('')
+    setSpeakReplies(true)
+    setVoiceMode(true)
+    pendingVoiceNavigationRef.current = '/'
+    setStatus('Consent received. Opening Home.')
+    onVoiceConsentAccepted()
+  }
+
+  const declineVoiceConsent = () => {
+    consentListeningRef.current = false
+    setConsentListening(false)
+    guidedConsentPendingRef.current = false
+    setGuidedConsentPending(false)
+    setAwaitingVoiceConsent(false)
+    setVoiceMode(false)
+    voiceConsentGrantedRef.current = false
+    setVoiceConsentGranted(false)
+    assistantResponseRef.current?.('Okay. I will not listen. You can use the keyboard.', { speakEvenWhenOptional: true })
+  }
+
+  const handleConsentAnswer = (transcript) => {
+    consentListeningRef.current = false
+    setConsentListening(false)
+    setMessages((current) => [...current, { role: 'user', content: transcript }])
+    const answer = resolveVoiceConsent(transcript)
+    if (answer === 'yes') {
+      consentRetriesRef.current = 0
+      guidedConsentPendingRef.current = false
+      setGuidedConsentPending(false)
+      setAwaitingVoiceConsent(false)
+      voiceConsentGrantedRef.current = true
+      setVoiceConsentGranted(true)
+      setSpeakReplies(true)
+      setVoiceMode(true)
+      pendingVoiceNavigationRef.current = '/'
+      setStatus('Consent received. Opening Home.')
+      onVoiceConsentAccepted()
+      return
+    }
+    if (answer === 'no') {
+      guidedConsentPendingRef.current = false
+      setGuidedConsentPending(false)
+      setAwaitingVoiceConsent(false)
+      voiceConsentGrantedRef.current = false
+      setVoiceConsentGranted(false)
+      setVoiceMode(false)
+      assistantResponseRef.current?.('Okay. I will not listen. You can use the keyboard.', { speakEvenWhenOptional: true })
+      return
+    }
+    assistantResponseRef.current?.('Sorry, I did not catch that. Please say yes or no.', {
+      speakEvenWhenOptional: true,
+      afterSpeak: startConsentListening,
+    })
+  }
+
+  useEffect(() => {
+    consentAnswerHandlerRef.current = handleConsentAnswer
+  })
 
   useEffect(() => {
     guidedStartRef.current = beginGuidedExperience
@@ -316,13 +484,24 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
   }, [beginGuidedExperience, guidedStartRef])
 
   useEffect(() => {
+    if (awaitingVoiceConsent) consentYesRef.current?.focus()
+  }, [awaitingVoiceConsent])
+
+  useEffect(() => {
     const Recognition = window.SpeechRecognition || window.webkitSpeechRecognition
     const controller = createVoiceRecognitionController({
       Recognition,
       onListeningChange: (isListening, phase) => {
         setListening(isListening)
         setRecognitionPhase(phase)
-        if (phase === 'starting') setStatus('Waiting for microphone permission. Listening begins only after you allow it.')
+        if (phase === 'listening') {
+          voiceConsentGrantedRef.current = true
+          setVoiceConsentGranted(true)
+          setMicrophoneGranted(true)
+          setSpeakReplies(true)
+          if (!consentListeningRef.current) setVoiceMode(true)
+        }
+        if (phase === 'starting') setStatus('Waiting for microphone permission. Listening will begin only after you approve it.')
         else if (phase === 'listening') setStatus('Listening. Speak naturally; a short pause gives you time to think.')
         else if (phase === 'stopping') setStatus('Finishing recognition and preparing your question.')
       },
@@ -334,10 +513,31 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
         emptyTurnRetriesRef.current = 0
         setRecognizedSpeech(transcript)
         setTranscriptIsInterim(false)
+        if (consentListeningRef.current) {
+          consentAnswerHandlerRef.current?.(transcript)
+          return
+        }
         setStatus('Thinking. Processing your question.')
         submitQuestionRef.current?.(transcript)
       },
       onError: (message) => {
+        if (consentListeningRef.current) {
+          consentListeningRef.current = false
+          setConsentListening(false)
+          const emptyConsentTurn = message.startsWith('No completed speech')
+          if (emptyConsentTurn && consentRetriesRef.current < 1) {
+            consentRetriesRef.current += 1
+            assistantResponseRef.current?.('I did not hear you. Please say yes or no.', {
+              speakEvenWhenOptional: true,
+              afterSpeak: startConsentListening,
+            })
+          } else {
+            showConsentFallback(message)
+            assistantResponseRef.current?.('Voice input is not available. Use the Yes or No buttons, or continue with the keyboard.', { speakEvenWhenOptional: true })
+          }
+          return
+        }
+        const voiceWasActive = voiceCommandModeRef.current
         const emptyTurn = message.startsWith('No completed speech')
         setError(message)
         if (emptyTurn && voiceCommandModeRef.current && emptyTurnRetriesRef.current < 2) {
@@ -351,6 +551,16 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
           if (voiceCommandModeRef.current) setVoiceMode(false)
           if (commandRestartTimerRef.current !== null) window.clearTimeout(commandRestartTimerRef.current)
           commandRestartTimerRef.current = null
+          if (voiceWasActive) {
+            const spokenError = emptyTurn
+              ? 'I did not hear a complete command. Listening is paused; use the keyboard or resume voice commands when ready.'
+              : 'Voice recognition stopped. Check microphone permission and browser support, or continue with the keyboard.'
+            speechOutputRef.current(spokenError, {
+              onStart: () => setSpeechActive(true),
+              onEnd: () => setSpeechActive(false),
+              onError: () => setSpeechActive(false),
+            })
+          }
         }
       },
     })
@@ -360,7 +570,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
       controller.dispose()
       voiceControllerRef.current = null
     }
-  }, [scheduleCommandRestart, setVoiceMode])
+  }, [scheduleCommandRestart, setVoiceMode, showConsentFallback, startConsentListening])
 
   useEffect(() => {
     const handleStopSpeech = () => {
@@ -381,6 +591,14 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
 
   const closeAssistant = () => {
     voiceControllerRef.current?.cancel()
+    consentListeningRef.current = false
+    setConsentListening(false)
+    guidedConsentPendingRef.current = false
+    setGuidedConsentPending(false)
+    if (introductionFallbackTimerRef.current !== null) {
+      window.clearTimeout(introductionFallbackTimerRef.current)
+      introductionFallbackTimerRef.current = null
+    }
     if (commandRestartTimerRef.current !== null) window.clearTimeout(commandRestartTimerRef.current)
     commandRestartTimerRef.current = null
     pendingDestinationRef.current = false
@@ -388,7 +606,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     stopSpeech()
     setKeyboardOpen(false)
     setOpen(false)
-    window.setTimeout(() => launcherRef.current?.focus(), 0)
+    window.setTimeout(() => (launcherRef.current || document.querySelector('.welcome-guided-button'))?.focus(), 0)
   }
 
   const speakAnswer = (text, { afterSpeak, speakEvenWhenOptional = false } = {}) => {
@@ -427,6 +645,48 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     speakAnswer(content, { speakEvenWhenOptional, afterSpeak })
   }
 
+  const navigateWithVoiceGuidance = (route, state) => {
+    if (!allowedRoutes.has(route)) {
+      appendAssistantResponse('I could not find that SEE4ME page. Please name a section such as Photo, Text Reader, or Help.', { speakEvenWhenOptional: true })
+      return false
+    }
+    if (route === location.pathname) {
+      if (route === '/navigation' && !state?.voiceDestination) pendingDestinationRef.current = true
+      appendAssistantResponse(spokenPageArrival(route), { speakEvenWhenOptional: true })
+      return true
+    }
+    if (route === '/navigation' && !state?.voiceDestination) pendingDestinationRef.current = true
+    else pendingDestinationRef.current = false
+    pendingVoiceNavigationRef.current = route
+    navigate(route, state ? { state } : undefined)
+    return true
+  }
+
+  useEffect(() => {
+    const route = pendingVoiceNavigationRef.current
+    if (!route || route !== location.pathname || (route === '/' && !homeContentUnlocked)) return undefined
+    pendingVoiceNavigationRef.current = null
+    const timer = window.setTimeout(() => {
+      assistantResponseRef.current?.(spokenPageArrival(route, location.state?.voiceDestination), { speakEvenWhenOptional: true })
+    }, 0)
+    return () => window.clearTimeout(timer)
+  }, [location.pathname, homeContentUnlocked, location.state])
+
+  useEffect(() => {
+    assistantResponseRef.current = appendAssistantResponse
+  })
+
+  useEffect(() => {
+    const handleAssistantAnnouncement = (event) => {
+      const message = event.detail?.message
+      if (typeof message === 'string' && message.trim()) {
+        assistantResponseRef.current?.(message, { speakEvenWhenOptional: true })
+      }
+    }
+    window.addEventListener('see4me:assistant-announce', handleAssistantAnnouncement)
+    return () => window.removeEventListener('see4me:assistant-announce', handleAssistantAnnouncement)
+  }, [])
+
   const runVisionCameraAction = (action) => {
     setStatus('Requesting camera access for your photo command.')
     const report = (content) => appendAssistantResponse(content, { speakEvenWhenOptional: true })
@@ -437,6 +697,38 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     window.dispatchEvent(event)
     if (!event.defaultPrevented) {
       report('The camera action is not available here. Open AI Vision Assistant first. Image analysis is not connected.')
+    }
+  }
+
+  const runVisionImageAction = (action) => {
+    const report = (content) => appendAssistantResponse(content, { speakEvenWhenOptional: true })
+    window.dispatchEvent(new CustomEvent('see4me:vision-image-action', {
+      detail: { action, report },
+      cancelable: true,
+    }))
+  }
+
+  const runReaderAction = (action) => {
+    const report = (content, { silent = false } = {}) => {
+      setMessages((current) => [...current, { role: 'assistant', content, local: true }])
+      setLastResponse(content)
+      lastExplanationRef.current = content
+      setStatus('Response ready.')
+      if (!silent) speakAnswer(content, { speakEvenWhenOptional: true })
+    }
+    const event = new CustomEvent('see4me:reader-action', {
+      detail: {
+        action,
+        report,
+        onComplete: () => {
+          if (voiceCommandModeRef.current) scheduleCommandRestart()
+        },
+      },
+      cancelable: true,
+    })
+    window.dispatchEvent(event)
+    if (!event.defaultPrevented) {
+      report('Text Reader is not open. Say “open Text Reader” first.')
     }
   }
 
@@ -465,13 +757,19 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     }
   }
 
+  const focusMapsHandoff = () => {
+    const report = (content) => appendAssistantResponse(content, { speakEvenWhenOptional: true })
+    const event = new CustomEvent('see4me:open-maps', {
+      detail: { report, requestDestination: () => { pendingDestinationRef.current = true } },
+      cancelable: true,
+    })
+    window.dispatchEvent(event)
+    if (!event.defaultPrevented) report('Open Navigation Assistance first to prepare a Google Maps route.')
+  }
+
   const submitQuestion = async (rawQuestion) => {
     const cleanQuestion = rawQuestion.trim()
     if (!cleanQuestion || requestInFlightRef.current) return false
-    if (awaitingVoiceConsentRef.current && !consentPromptReady) {
-      setStatus('The guide is still introducing SEE4ME. Please wait until it asks whether to start voice commands.')
-      return false
-    }
     requestInFlightRef.current = true
     if (speechActive || speechPaused) stopSpeech()
     const userMessage = { role: 'user', content: cleanQuestion }
@@ -480,39 +778,6 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     setError('')
     setBusy(true)
     setStatus('Thinking. Processing your question.')
-
-    if (awaitingVoiceConsentRef.current) {
-      const consent = resolveVoiceConsent(cleanQuestion)
-      setBusy(false)
-      requestInFlightRef.current = false
-      if (consent === 'yes') {
-        awaitingVoiceConsentRef.current = false
-        voiceConsentGrantedRef.current = true
-        setVoiceConsentGranted(true)
-        setAwaitingVoiceConsent(false)
-        setConsentPromptReady(false)
-        setSpeakReplies(true)
-        setKeyboardOpen(false)
-        appendAssistantResponse(VOICE_COMMAND_GUIDANCE, {
-          speakEvenWhenOptional: true,
-          afterSpeak: () => {
-            emptyTurnRetriesRef.current = 0
-            setVoiceMode(true)
-            setStatus('Voice commands are ready. Listening will start now. Choose Use keyboard instead to pause voice control.')
-            scheduleCommandRestart(0)
-          },
-        })
-      } else if (consent === 'no') {
-        awaitingVoiceConsentRef.current = false
-        setAwaitingVoiceConsent(false)
-        setConsentPromptReady(false)
-        setVoiceMode(false)
-        appendAssistantResponse('No problem. Your microphone will stay off. You can start later by choosing Talk to Guide, then Start Listening. You can also keep using the keyboard option.', { speakEvenWhenOptional: true })
-      } else {
-        appendAssistantResponse('Please answer yes or no. You can type your answer, or choose Answer by voice to speak it. Voice commands will not start until you say yes.', { speakEvenWhenOptional: true })
-      }
-      return true
-    }
 
     if (pendingRoute === '/sos') {
       const normalized = cleanQuestion.toLowerCase().replace(/[’']/g, '').replace(/[^a-z0-9\s]/g, ' ').replace(/\s+/g, ' ').trim()
@@ -524,8 +789,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
       requestInFlightRef.current = false
       if (confirmation) {
         setPendingRoute(null)
-        navigate('/sos')
-        appendAssistantResponse(`Opening the Emergency SOS demonstration. ${spokenPageArrival('/sos')} No alert, call, or message will be sent.`, { speakEvenWhenOptional: true })
+        navigateWithVoiceGuidance('/sos')
       } else if (rejection) {
         setPendingRoute(null)
         appendAssistantResponse('The Emergency SOS page was not opened. No action was taken.', { speakEvenWhenOptional: true })
@@ -578,33 +842,52 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
       if (localIntent.type === 'camera-action') {
         runVisionCameraAction(localIntent.action)
         return true
+      } else if (localIntent.type === 'photo-image-action') {
+        runVisionImageAction(localIntent.action)
+        return true
+      } else if (localIntent.type === 'reader-action') {
+        runReaderAction(localIntent.action)
+        return true
       } else if (localIntent.type === 'location-action') {
         requestCurrentLocation()
+        return true
+      } else if (localIntent.type === 'open-maps') {
+        focusMapsHandoff()
         return true
       } else if (localIntent.type === 'ask-destination') {
         pendingDestinationRef.current = true
       } else if (localIntent.type === 'prepare-directions') {
         pendingDestinationRef.current = false
         if (location.pathname === '/navigation') deliverVoiceDestination(localIntent.destination)
-        else {
-          navigate(localIntent.route, { state: { voiceDestination: localIntent.destination } })
-          answerText = `${answerText} ${spokenPageArrival(localIntent.route)}`
+        else if (navigateWithVoiceGuidance(localIntent.route, { voiceDestination: localIntent.destination })) return true
+      } else if (localIntent.type === 'pause-listening') {
+        voiceControllerRef.current?.cancel()
+        if (commandRestartTimerRef.current !== null) window.clearTimeout(commandRestartTimerRef.current)
+        commandRestartTimerRef.current = null
+        setVoiceMode(false)
+      } else if (localIntent.type === 'start-listening') {
+        if (voiceConsentGrantedRef.current) {
+          setSpeakReplies(true)
+          setVoiceMode(true)
+        } else {
+          answerText = 'To begin voice commands, choose Start Voice Guide and allow microphone access when your browser asks. You can continue with the keyboard in the meantime.'
         }
       } else if (localIntent.type === 'stop') {
         stopSpeech()
         if (voiceCommandModeRef.current) scheduleCommandRestart()
       } else if (localIntent.type === 'back') {
         const previousPath = goBack()
-        answerText = previousPath
-          ? spokenPageArrival(previousPath)
-          : location.pathname === '/' ? 'You are already on Home.' : 'There is no earlier page in this session, so I returned to Home.'
+        if (previousPath) {
+          pendingVoiceNavigationRef.current = previousPath
+          return true
+        }
+        answerText = location.pathname === '/' ? 'You are already on Home.' : 'There is no earlier page in this session, so I returned to Home.'
       } else if (localIntent.type === 'navigate') {
         if (localIntent.requiresConfirmation || localIntent.route === '/sos') {
           setPendingRoute(localIntent.route)
         } else if (allowedRoutes.has(localIntent.route)) {
           if (localIntent.askDestination) pendingDestinationRef.current = true
-          navigate(localIntent.route)
-          answerText = `${answerText} ${spokenPageArrival(localIntent.route)}`
+          if (navigateWithVoiceGuidance(localIntent.route)) return true
         }
       }
       setMessages((current) => [...current, { role: 'assistant', content: answerText, local: true }])
@@ -612,6 +895,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
       lastExplanationRef.current = answerText
       setStatus(localIntent.type === 'navigate' || localIntent.type === 'back'
         ? 'Local guide is navigating.'
+        : localIntent.type === 'pause-listening' ? 'Voice commands paused.'
         : localIntent.type === 'stop' ? 'Speech stopped.' : 'Local guidance ready.')
       if ((speakReplies || voiceCommandModeRef.current) && localIntent.type !== 'stop') speakAnswer(answerText)
       return true
@@ -625,8 +909,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
           setPendingRoute(payload.route)
           responseText = `${responseText} I will not open it until you explicitly confirm. No alert or message will be sent.`
         } else {
-          responseText = `${responseText} ${spokenPageArrival(payload.route)}`
-          navigate(payload.route)
+          if (navigateWithVoiceGuidance(payload.route)) return true
         }
       }
       const answer = { role: 'assistant', content: responseText }
@@ -657,19 +940,35 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
 
   const startListening = () => {
     if (busy || requestInFlightRef.current) return
-    if (awaitingVoiceConsentRef.current && !consentPromptReady) return
+    if (guidedConsentPendingRef.current) {
+      setStatus('Please choose Yes or No before starting voice recognition. The microphone is still off.')
+      return
+    }
     if (speechActive || speechPaused) stopSpeech()
     setError('')
     setRecognizedSpeech('')
     setTranscriptIsInterim(false)
-    voiceControllerRef.current?.start()
+    setSpeakReplies(true)
+    setVoiceMode(true)
+    const started = voiceControllerRef.current?.start() || false
+    if (!started) setVoiceMode(false)
   }
 
   useEffect(() => {
     startListeningRef.current = startListening
   })
 
-  const stopListening = () => voiceControllerRef.current?.stop()
+  const stopListening = () => {
+    voiceControllerRef.current?.cancel()
+    if (consentListeningRef.current) {
+      showConsentFallback('Listening stopped. Use Yes or No, or continue with the keyboard.')
+      return
+    }
+    if (voiceCommandModeRef.current) setVoiceMode(false)
+    if (commandRestartTimerRef.current !== null) window.clearTimeout(commandRestartTimerRef.current)
+    commandRestartTimerRef.current = null
+    setStatus('Voice commands stopped. You can continue with the keyboard.')
+  }
   const cancelListening = () => {
     voiceControllerRef.current?.cancel()
     if (voiceCommandModeRef.current) setVoiceMode(false)
@@ -677,18 +976,20 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
     commandRestartTimerRef.current = null
     setRecognizedSpeech('')
     setTranscriptIsInterim(false)
-    setStatus('Listening cancelled. No voice question was sent. Choose Start Listening when you are ready to resume.')
+    setStatus('Listening cancelled. Use the keyboard to continue or resume voice commands when ready.')
   }
 
-  const assistantStatus = listening
-    ? recognitionPhase === 'starting' ? 'Waiting for microphone permission.' : recognitionPhase === 'stopping' ? 'Finishing recognition.' : 'Listening. Speak naturally; pause briefly when you need to think.'
+  const assistantStatus = consentListening
+    ? recognitionPhase === 'starting' ? 'Waiting for microphone permission to hear yes or no.' : listening ? 'Listening for your yes or no.' : 'Waiting for your consent answer.'
+    : listening
+      ? recognitionPhase === 'starting' ? 'Waiting for microphone permission.' : recognitionPhase === 'stopping' ? 'Finishing recognition.' : 'Listening. Speak naturally; pause briefly when you need to think.'
     : busy ? 'Thinking. Processing your question.'
       : speechActive ? 'Speaking the response.'
         : status || 'Waiting for your question.'
 
   return (
     <div className="assistant-widget">
-      <button
+      {showLauncher && <button
         ref={launcherRef}
         type="button"
         className="assistant-launcher"
@@ -701,23 +1002,32 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
       >
         <MessageCircle size={19} aria-hidden="true" />
         <span>Ask SEE4ME</span>
-      </button>
+      </button>}
       {open && <section id="see4me-assistant-panel" className="website-assistant" role="region" aria-labelledby="assistant-heading">
         <div className="assistant-heading">
           <div><h2 id="assistant-heading">{mode === 'voice' ? 'Voice Assistant' : 'Ask SEE4ME'}</h2><p>{mode === 'voice' ? 'Speak naturally; your words are not sent until the turn is complete.' : 'Website answers with page-aware context'}</p></div>
           <button type="button" className="assistant-close" onClick={closeAssistant} aria-label="Close assistant"><X size={19} /></button>
         </div>
         <p className="assistant-privacy" id="assistant-privacy-note">When AI is configured, your question, recent chat, and this page’s control labels are sent to its provider. If AI is unavailable, the request is not forwarded. Avoid sensitive information.</p>
+        {awaitingVoiceConsent && <section className="assistant-confirmation" role="group" aria-labelledby="voice-consent-title">
+          <h3 id="voice-consent-title">{VOICE_CONSENT_QUESTION}</h3>
+          <p>Voice input did not start. Use these keyboard-accessible choices, or continue with the keyboard.</p>
+          <div className="assistant-actions">
+            <button ref={consentYesRef} type="button" className="button button-primary" onClick={confirmVoiceConsent}>Yes, start listening</button>
+            <button type="button" className="button button-secondary" onClick={declineVoiceConsent}>No, keep microphone off</button>
+          </div>
+        </section>}
         {mode === 'voice' && <section className="assistant-voice" aria-label="Voice conversation controls">
           <div className={`assistant-mic-orb${listening ? ' is-listening' : ''}`} aria-hidden="true"><Mic size={31} /></div>
           <div className="assistant-transcript" aria-describedby="assistant-transcript-label">
-            <strong id="assistant-transcript-label">{transcriptIsInterim ? 'Recognized speech preview' : 'Recognized speech'}</strong>
-            <p>{recognizedSpeech || 'Your words will appear here after you start listening.'}</p>
+            <strong id="assistant-transcript-label">{consentListening ? 'Consent answer' : transcriptIsInterim ? 'Recognized speech preview' : 'Recognized speech'}</strong>
+            <p>{recognizedSpeech || (consentListening ? 'Please say yes or no.' : guidedFlowStarted ? 'The guide will listen after the welcome.' : 'Your words will appear here after you start listening.')}</p>
           </div>
           <div className="assistant-voice-actions">
-            <button ref={voiceStartRef} type="button" className="button button-primary assistant-listen-button" onClick={startListening} disabled={listening || busy || (awaitingVoiceConsent && !consentPromptReady)}>
-              <Mic size={21} aria-hidden="true" /> {awaitingVoiceConsent ? 'Answer by voice (yes or no)' : 'Start Listening'}
-            </button>
+            {!guidedFlowStarted && !guidedConsentPending && <button ref={voiceStartRef} type="button" className="button button-primary assistant-listen-button" onClick={startListening} disabled={listening || busy || (voiceCommandMode && (speechActive || speechPaused))}>
+              <Mic size={21} aria-hidden="true" /> Start Listening
+            </button>}
+            {guidedFlowStarted && <p className="assistant-listening-note" role="status">{consentListening ? 'Listening for your yes or no.' : voiceCommandMode ? 'Listening automatically.' : 'Voice listening is off.'}</p>}
             <button type="button" className="button button-secondary" onClick={stopListening} disabled={!listening || busy}>
               <Square size={18} aria-hidden="true" /> Stop Listening
             </button>
@@ -747,10 +1057,8 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
               : voiceCommandMode ? 'Pause voice commands; use keyboard' : 'Use keyboard instead'}
           </button>
         </section>}
-        {awaitingVoiceConsent && <p className="assistant-privacy">{consentPromptReady
-          ? 'Your microphone is off. To answer aloud, choose “Answer by voice” and speak yes or no; or type your answer below.'
-          : 'Your microphone is off. The introduction and consent question are being spoken; wait until the guide finishes before answering.'}</p>}
-        {voiceCommandMode && <p className="assistant-privacy">Voice commands are on. The guide listens after each spoken reply; choose Cancel Listening to pause the session.</p>}
+        {microphoneGranted && !voiceCommandMode && (voiceConsentGranted || !guidedFlowStarted) && <p className="assistant-privacy">Microphone permission is granted, but listening is paused. Choose Resume voice commands or use the keyboard.</p>}
+        {voiceCommandMode && <p className="assistant-privacy">Voice commands are on. The guide listens after each spoken reply. Say “stop listening” or choose the keyboard control to pause.</p>}
         <p className="assistant-status" role="status" aria-live={speakReplies ? 'off' : 'polite'} aria-atomic="true">{assistantStatus}</p>
         {error && <p className="assistant-error" role="alert">{error}</p>}
         <ol className="assistant-messages" role="log" aria-label="Conversation" aria-live={speakReplies ? 'off' : 'polite'} aria-relevant="additions">
@@ -764,7 +1072,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
           <h3 id="assistant-confirm-title">Confirm page navigation</h3>
           <p>Open Emergency SOS? This only opens its demonstration page. No message or alert will be sent.</p>
           <div className="assistant-actions">
-            <button type="button" className="button button-danger" onClick={() => { setPendingRoute(null); navigate('/sos') }}>Open SOS page</button>
+            <button type="button" className="button button-danger" onClick={() => { setPendingRoute(null); navigateWithVoiceGuidance('/sos') }}>Open SOS page</button>
             <button type="button" className="button button-secondary" onClick={() => setPendingRoute(null)}>Cancel</button>
           </div>
         </div>}
@@ -785,7 +1093,7 @@ function WebsiteAssistant({ open, setOpen, mode, setMode, speak, stop, goBack, l
             {mode === 'text' && <button type="button" className="button button-secondary" onClick={() => { setMode('voice'); setKeyboardOpen(false) }}>
               <Mic size={17} aria-hidden="true" /> Use voice instead
             </button>}
-            <button type="submit" className="button button-primary" disabled={busy || listening || !question.trim() || (awaitingVoiceConsent && !consentPromptReady)}>
+            <button type="submit" className="button button-primary" disabled={busy || listening || !question.trim()}>
               <Send size={17} aria-hidden="true" /> Ask
             </button>
           </div>
@@ -817,14 +1125,16 @@ function GuidanceCentre({ page, onHearInstructions, onTalk, onRepeatInstructions
         <div>
           <p className="eyebrow">Voice-first help, always available</p>
           <h2 id="guidance-centre-title">Guidance Centre</h2>
-          <p>Current page: <strong>{page[0]}</strong>. Choose a control or ask naturally; guided voice commands start only after you consent.</p>
+          <p>Current page: <strong>{page[0]}</strong>. {page[0] === 'Home'
+            ? 'Explore the tool cards and page links, or ask the Guide to open a section. Keyboard controls remain available.'
+            : 'Start Voice Guide from Home once and allow microphone access to use hands-free voice commands; keyboard controls remain available.'}</p>
         </div>
-        <span className="accessibility-center-badge"><ShieldCheck size={17} aria-hidden="true" /> Voice optional</span>
+        <span className="accessibility-center-badge"><ShieldCheck size={17} aria-hidden="true" /> Voice and keyboard</span>
       </div>
       <div className="accessibility-center-grid">
         <button type="button" className="accessibility-center-action" onClick={onHearInstructions}><Volume2 size={19} aria-hidden="true" /><span>Hear Instructions</span></button>
         <button type="button" className="accessibility-center-primary" onClick={onTalk}>
-          <Mic size={21} aria-hidden="true" /><span><strong>Talk to Guide</strong><small>Ask in your own words. Microphone activation is always manual.</small></span><ArrowRight size={18} aria-hidden="true" />
+          <Mic size={21} aria-hidden="true" /><span><strong>Talk to Guide</strong><small>Ask in your own words. Opening this panel does not request microphone access.</small></span><ArrowRight size={18} aria-hidden="true" />
         </button>
         <button type="button" className="accessibility-center-action" onClick={onRepeatInstructions}><RotateCcw size={18} aria-hidden="true" /><span>Repeat Instructions</span></button>
         <button type="button" className="accessibility-center-action" onClick={onListOptions}><List size={19} aria-hidden="true" /><span>Available Options</span></button>
@@ -839,6 +1149,7 @@ function GuidanceCentre({ page, onHearInstructions, onTalk, onRepeatInstructions
 function Layout({ speak, stop, children, theme, setTheme }) {
   const location = useLocation()
   const navigate = useNavigate()
+  const [homeContentUnlocked, setHomeContentUnlocked] = useState(false)
   const [status, setStatus] = useState('')
   const [assistantOpen, setAssistantOpen] = useState(false)
   const [assistantMode, setAssistantMode] = useState('text')
@@ -848,6 +1159,11 @@ function Layout({ speak, stop, children, theme, setTheme }) {
   const currentPathRef = useRef(location.pathname)
   const guidedStartedRef = useRef(false)
   const guidedStartRef = useRef(null)
+  const isHome = location.pathname === '/' && !homeContentUnlocked
+  const acceptVoiceConsent = useCallback(() => {
+    setHomeContentUnlocked(true)
+    navigate('/')
+  }, [navigate])
   const page = pageInfo[location.pathname] || pageInfo['/']
   const openAssistant = useCallback((mode = 'voice') => {
     setAssistantMode(mode)
@@ -947,14 +1263,15 @@ function Layout({ speak, stop, children, theme, setTheme }) {
   const assistantContext = {
     openAssistant,
     startGuidedExperience,
+    homeContentUnlocked,
   }
 
   return (
     <div className="app-shell">
       <a className="skip-link" href="#main-content">Skip to main content</a>
       <AssistantContext.Provider value={assistantContext}>
-        <Header status={status} setStatus={setStatus} theme={theme} setTheme={setTheme} />
-        <GuidanceCentre
+        {!isHome && <Header status={status} setStatus={setStatus} theme={theme} setTheme={setTheme} />}
+        {!isHome && <GuidanceCentre
           page={page}
           onHearInstructions={hearInstructions}
           onTalk={() => openAssistant('voice')}
@@ -967,10 +1284,10 @@ function Layout({ speak, stop, children, theme, setTheme }) {
           }}
           onBack={handleBack}
           onHome={handleHome}
-        />
-        <WebsiteAssistant open={assistantOpen} setOpen={setAssistantOpen} mode={assistantMode} setMode={setAssistantMode} speak={speak} stop={stop} goBack={goBack} lastExplanationRef={lastExplanationRef} guidedStartRef={guidedStartRef} />
+        />}
+        <WebsiteAssistant open={assistantOpen} setOpen={setAssistantOpen} mode={assistantMode} setMode={setAssistantMode} speak={speak} stop={stop} goBack={goBack} lastExplanationRef={lastExplanationRef} guidedStartRef={guidedStartRef} homeContentUnlocked={homeContentUnlocked} onVoiceConsentAccepted={acceptVoiceConsent} showLauncher={!isHome} />
         {children}
-        <Footer />
+        {!isHome && <Footer />}
       </AssistantContext.Provider>
     </div>
   )
@@ -986,47 +1303,50 @@ function PageFrame({ eyebrow, title, intro, children, className = '' }) {
 }
 
 function Home() {
-  const { startGuidedExperience } = useContext(AssistantContext)
-  return <main id="main-content">
-    <section className="welcome-panel" aria-labelledby="welcome-title">
-      <p className="eyebrow">Welcome to SEE4ME</p>
-      <h1 id="welcome-title">Your accessible guide to everyday tools.</h1>
-      <p>Start a guided introduction to SEE4ME, its sections, and the support available on every page.</p>
-      <button className="button button-primary welcome-guided-button" type="button" onClick={startGuidedExperience}>
-        <Play size={22} aria-hidden="true" /> START GUIDED EXPERIENCE
-      </button>
-      <p className="welcome-microphone-note">The introduction is spoken after you start. We will ask before voice commands or microphone listening begin.</p>
-    </section>
-    <section className="hero-section">
-      <div className="hero-copy">
-        <p className="eyebrow"><span className="eyebrow-dot" /> Assistive technology, with you in mind</p>
-        <h2>See the world<br />through <span>intelligence.</span></h2>
-        <p className="hero-description">A more accessible way to explore everyday information. SEE4ME brings thoughtful assistive tools together in one calm, easy-to-use place.</p>
-        <div className="hero-buttons">
-          <Link className="button button-primary" to="/dashboard">Explore SEE4ME <ArrowRight size={18} aria-hidden="true" /></Link>
-          <Link className="button button-secondary" to="/about">Get to know us</Link>
+  const { startGuidedExperience, homeContentUnlocked } = useContext(AssistantContext)
+  useEffect(() => {
+    document.title = 'Home | SEE4ME'
+  }, [])
+  if (homeContentUnlocked) {
+    return <main id="main-content">
+      <section className="hero-section">
+        <div className="hero-copy">
+          <p className="eyebrow">Welcome to SEE4ME</p>
+          <h1>Your accessible guide to everyday tools.</h1>
+          <p className="hero-description">See the world through intelligence. Explore practical tools with voice, keyboard, or touch. This is a public preview; some advanced services are not connected.</p>
+          <div className="hero-buttons">
+            <Link className="button button-primary" to="/dashboard">Explore SEE4ME <ArrowRight size={17} aria-hidden="true" /></Link>
+            <Link className="button button-secondary" to="/about">Get to know us</Link>
+          </div>
         </div>
-        <p className="hero-note"><ShieldCheck size={16} aria-hidden="true" /> Try the public preview—no account needed.</p>
-      </div>
-      <div className="hero-art" role="img" aria-label="Illustration of a person using assistive technology to explore their surroundings">
-        <div className="art-glow" />
-        <div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
-        <div className="art-card art-card-top"><Sparkles size={18} /><span>Everyday access</span></div>
-        <div className="art-person"><div className="person-head" /><div className="person-body" /><div className="person-arm" /><div className="person-phone"><Eye size={23} /></div></div>
-        <div className="art-card art-card-bottom"><span className="sound-bars"><i /><i /><i /><i /><i /></span><span>Information, your way</span></div>
-      </div>
-    </section>
-    <section className="home-trust">
-      <p>Built around three simple principles</p>
-      <div><span>01</span><strong>Clear by design</strong><span>Simple, consistent interactions.</span></div>
-      <div><span>02</span><strong>Choice always</strong><span>Voice, keyboard, and touch.</span></div>
-      <div><span>03</span><strong>Honest technology</strong><span>Clear about what works—and what doesn’t.</span></div>
-    </section>
-    <section className="section-block home-tools">
-      <div className="section-heading"><div><p className="eyebrow">A helpful place to start</p><h2>Explore the toolkit</h2></div><Link to="/features" className="text-link">All features <ArrowRight size={16} /></Link></div>
-      <ToolGrid items={toolCards.slice(0, 3)} />
-    </section>
-    <section className="honesty-banner"><div className="banner-icon"><HeartHandshake size={23} /></div><div><h2>Technology should earn your trust.</h2><p>SEE4ME is a prototype. Some capabilities require services that are not connected yet. We’ll always tell you what a tool can—and can’t—do.</p></div><Link to="/help" className="text-link">What to expect <ArrowRight size={16} /></Link></section>
+        <div className="hero-art" aria-label="SEE4ME assistive technology preview">
+          <div className="art-glow" /><div className="art-orbit orbit-one" /><div className="art-orbit orbit-two" />
+          <div className="art-person"><div className="person-head" /><div className="person-body" /><div className="person-arm" /><div className="person-phone"><Mic size={17} aria-hidden="true" /></div></div>
+          <div className="art-card art-card-top"><Eye size={16} aria-hidden="true" /> Everyday access</div>
+          <div className="art-card art-card-bottom"><AudioLines size={16} aria-hidden="true" /> Information, your way</div>
+        </div>
+      </section>
+      <section className="section-block" aria-labelledby="home-tools-title">
+        <div className="section-heading"><div><p className="eyebrow">A helpful place to start</p><h2 id="home-tools-title">Explore the toolkit</h2></div><Link className="text-link" to="/features">All features <ArrowRight size={16} aria-hidden="true" /></Link></div>
+        <ToolGrid />
+      </section>
+      <section className="home-trust" aria-label="SEE4ME principles">
+        <p>Built around three simple principles</p>
+        <div><span>01</span><strong>Clear by design</strong><span>Simple, consistent interactions.</span></div>
+        <div><span>02</span><strong>Choice always</strong><span>Voice, keyboard, and touch.</span></div>
+        <div><span>03</span><strong>Honest technology</strong><span>Clear about what works—and what doesn’t.</span></div>
+      </section>
+      <section className="honesty-banner">
+        <div className="banner-icon"><ShieldCheck size={20} aria-hidden="true" /></div>
+        <div><h2>Technology should earn your trust.</h2><p>SEE4ME is a prototype. Image understanding, OCR, turn-by-turn directions, and real emergency alerts are not available.</p></div>
+        <Link className="text-link" to="/help">What to expect <ArrowRight size={16} aria-hidden="true" /></Link>
+      </section>
+    </main>
+  }
+  return <main id="main-content" className="home-entry">
+    <button className="button button-primary welcome-guided-button" type="button" onClick={startGuidedExperience}>
+      <Play size={22} aria-hidden="true" /> START VOICE GUIDE
+    </button>
   </main>
 }
 
@@ -1064,9 +1384,20 @@ function CapabilityNote({ children, variant = 'warning' }) {
 function VisionAssistant() {
   const [preview, setPreview] = useState('')
   const [message, setMessage] = useState('')
+  const [analysis, setAnalysis] = useState('')
+  const [analysisError, setAnalysisError] = useState('')
+  const [analyzing, setAnalyzing] = useState(false)
+  const [analysisAttempt, setAnalysisAttempt] = useState(0)
+  const updatePreview = useCallback((value) => {
+    setPreview(value)
+    setAnalysis('')
+    setAnalysisError('')
+    setAnalyzing(false)
+  }, [])
   const [cameraOn, setCameraOn] = useState(false)
   const [cameraError, setCameraError] = useState('')
   const inputRef = useRef(null)
+  const uploadButtonRef = useRef(null)
   const videoRef = useRef(null)
   const streamRef = useRef(null)
 
@@ -1082,8 +1413,8 @@ function VisionAssistant() {
     if (!file.type.startsWith('image/')) { setMessage('Please choose an image file.'); return }
     if (file.size > 10 * 1024 * 1024) { setMessage('This image is larger than 10 MB. Choose a smaller image.'); return }
     const url = URL.createObjectURL(file)
-    setPreview(url)
-    setMessage(`Image preview ready: ${file.name}. No image has been sent to a service.`)
+    updatePreview(url)
+    setMessage(`Image preview ready: ${file.name}. The image stays in this browser; local object analysis will start now.`)
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
     setCameraOn(false)
@@ -1100,7 +1431,7 @@ function VisionAssistant() {
       streamRef.current = stream
       setCameraError('')
       setCameraOn(true)
-      report?.('Camera ready. Say “capture photo” when you are ready. You can also say “go back”. Image analysis is unavailable.')
+      report?.('Camera ready. Say “capture photo” when you are ready. The image will be checked by the local object model.')
     } catch (error) {
       const message = `Could not access the camera: ${error.message}. Check browser permission or upload an image instead.`
       setCameraError(message)
@@ -1119,14 +1450,14 @@ function VisionAssistant() {
     canvas.width = video.videoWidth
     canvas.height = video.videoHeight
     canvas.getContext('2d')?.drawImage(video, 0, 0)
-    setPreview(canvas.toDataURL('image/jpeg', 0.88))
+    updatePreview(canvas.toDataURL('image/jpeg', 0.88))
     streamRef.current?.getTracks().forEach((track) => track.stop())
     streamRef.current = null
     setCameraOn(false)
-    const confirmation = 'Photo captured for preview only; image analysis is unavailable. Say “retake photo” for another or “go back” to leave.'
+    const confirmation = 'Photo captured. Local object analysis will start now. Say “retake photo” for another.'
     setMessage(confirmation)
     report?.(confirmation)
-  }, [])
+  }, [updatePreview])
   useEffect(() => {
     const handleVoiceCameraAction = (event) => {
       event.preventDefault()
@@ -1138,19 +1469,83 @@ function VisionAssistant() {
     window.addEventListener('see4me:vision-camera-action', handleVoiceCameraAction)
     return () => window.removeEventListener('see4me:vision-camera-action', handleVoiceCameraAction)
   }, [cameraOn, capture, openCamera])
-  return <main id="main-content"><PageFrame eyebrow="Assistive tool" title="AI Vision Assistant" intro="Choose a photo or capture one with your camera. You can preview it here; descriptions need a vision service that is not connected in this build.">
-    <CapabilityNote>Image understanding is unavailable because no vision API is configured. SEE4ME will not invent objects, text, or scene details. After you consent to voice commands, say “take a picture” to request camera access or “capture photo” when the preview is ready.</CapabilityNote>
+  useEffect(() => {
+    const handleVoiceImageAction = (event) => {
+      event.preventDefault()
+      if (event.detail?.action === 'remove') {
+        updatePreview('')
+        setMessage('The image was removed from the preview.')
+        event.detail?.report?.('The image and its object analysis were removed.')
+        return
+      }
+      uploadButtonRef.current?.focus()
+      event.detail?.report?.('To open your device’s image picker, activate the Upload an image button. Browsers require a direct action for file access.')
+    }
+    window.addEventListener('see4me:vision-image-action', handleVoiceImageAction)
+    return () => window.removeEventListener('see4me:vision-image-action', handleVoiceImageAction)
+  }, [updatePreview])
+  useEffect(() => {
+    if (!preview) return undefined
+    let cancelled = false
+    const image = new Image()
+    image.onerror = () => {
+      if (cancelled) return
+      const error = 'The image could not be loaded for local analysis. Try another image.'
+      setAnalysisError(error)
+      setAnalyzing(false)
+      window.dispatchEvent(new CustomEvent('see4me:assistant-announce', { detail: { message: error } }))
+    }
+    image.onload = async () => {
+      if (cancelled) return
+      setAnalyzing(true)
+      setAnalysisError('')
+      setAnalysis('')
+      window.dispatchEvent(new CustomEvent('see4me:assistant-announce', { detail: { message: 'Loading the browser object model and checking this image. This may take a moment.' } }))
+      try {
+        const model = await loadLocalVisionModel()
+        const detections = await model.detect(image, 10, 0.45)
+        if (cancelled) return
+        const objects = detections.slice(0, 5).map((detection) => {
+          const center = detection.bbox[0] + detection.bbox[2] / 2
+          const position = center < image.naturalWidth / 3 ? 'on the left' : center > image.naturalWidth * 2 / 3 ? 'on the right' : 'near the centre'
+          return `${detection.class} ${position}`
+        })
+        const result = objects.length
+          ? `The local model recognized ${objects.join(', ')}. It may be wrong and cannot tell distance or whether anything blocks your path.`
+          : 'The local model could not confidently recognize common objects. That does not mean the path is clear.'
+        setAnalysis(result)
+        setMessage('Local object analysis finished. It is not a safety assessment.')
+        window.dispatchEvent(new CustomEvent('see4me:assistant-announce', { detail: { message: result } }))
+      } catch (error) {
+        if (cancelled) return
+        const detail = error instanceof Error ? error.message : 'The local model failed to load.'
+        const failure = `Local image analysis failed: ${detail}. Check your connection and retry.`
+        setAnalysisError(failure)
+        window.dispatchEvent(new CustomEvent('see4me:assistant-announce', { detail: { message: failure } }))
+      } finally {
+        if (!cancelled) setAnalyzing(false)
+      }
+    }
+    image.src = preview
+    return () => { cancelled = true }
+  }, [preview, analysisAttempt])
+  return <main id="main-content"><PageFrame eyebrow="Assistive tool" title="AI Vision Assistant" intro="Choose or capture an image for local object recognition. The image stays in your browser; model weights may download on first use.">
+    <CapabilityNote>Object recognition runs in your browser after the model downloads. It may miss or misidentify objects; it does not read image text, reliably detect obstacles, measure distance, or assess safety. After voice consent, say “take a picture” or “upload an image”.</CapabilityNote>
     <div className="tool-workspace"><div className="workspace-controls">
       <h2>Choose an image</h2><p>JPG, PNG, GIF, or WEBP. Maximum file size: 10 MB.</p>
       <input ref={inputRef} hidden type="file" accept="image/*" onChange={(event) => loadImage(event.target.files?.[0])} aria-label="Choose an image file" />
-      <button className="button button-primary" type="button" onClick={() => inputRef.current?.click()}><Upload size={18} /> Upload an image</button>
+      <button ref={uploadButtonRef} className="button button-primary" type="button" onClick={() => inputRef.current?.click()}><Upload size={18} /> Upload an image</button>
       <button className="button button-secondary" type="button" onClick={cameraOn ? capture : openCamera}><Camera size={18} />{cameraOn ? 'Capture photo' : 'Use camera'}</button>
+      {preview && <button className="button button-quiet" type="button" onClick={() => { updatePreview(''); setMessage('Image removed from the preview.') }}>Remove image</button>}
       {cameraError && <p className="field-error" role="alert">{cameraError}</p>}
       <p className="small-note">Your image stays in this browser preview and is not uploaded.</p>
       {message && <p className="inline-status" role="status">{message}</p>}
+      {analyzing && <p className="inline-status" role="status" aria-live="polite">Loading the local model or analyzing the image…</p>}
+      {analysisError && <div role="alert"><p className="field-error">{analysisError}</p><button className="button button-secondary" type="button" onClick={() => setAnalysisAttempt((attempt) => attempt + 1)}>Retry analysis</button></div>}
+      {analysis && <p className="inline-status" role="status" aria-live="polite">{analysis}</p>}
     </div><div className="image-preview" aria-label="Image preview area">
       {cameraOn && <video ref={videoRef} autoPlay playsInline aria-label="Live camera preview" />}
-      {!cameraOn && preview && <img src={preview} alt="Selected image preview. No AI description is available." />}
+      {!cameraOn && preview && <img src={preview} alt="Selected image preview." />}
       {!cameraOn && !preview && <div className="empty-preview"><Camera size={34} /><p>Your image preview will appear here</p></div>}
     </div></div>
   </PageFrame></main>
@@ -1172,23 +1567,46 @@ function TextReader({ speak, stop }) {
     try { setText(await file.text()); setFileMessage(`${file.name} loaded. Contents are read locally in your browser.`) }
     catch (error) { setFileMessage(`Could not read this file: ${error.message}`) }
   }
-  const startReading = () => {
+  const startReading = useCallback((onComplete) => {
     if (!text.trim()) { setFileMessage('Add or upload text before starting speech.'); return }
     if (speak(text, {
       onStart: () => setIsSpeaking(true),
-      onEnd: () => { setIsSpeaking(false); setIsPaused(false) },
+      onEnd: () => {
+        setIsSpeaking(false)
+        setIsPaused(false)
+        setFileMessage('Finished reading. Say “repeat the text” to hear it again.')
+        onComplete?.()
+      },
       onError: (event) => {
         setIsSpeaking(false)
         setIsPaused(false)
         setFileMessage(`Speech could not be completed: ${event.error}.`)
+        onComplete?.()
       },
     })) {
       setIsPaused(false)
       setFileMessage('Starting speech.')
-    } else setFileMessage('Speech synthesis is not available in this browser.')
-  }
+    } else {
+      setFileMessage('Speech synthesis is not available in this browser.')
+      onComplete?.()
+    }
+  }, [speak, text])
   const pause = () => { if (isSpeaking && window.speechSynthesis?.speaking) { window.speechSynthesis.pause(); setIsPaused(true) } }
   const resume = () => { if (window.speechSynthesis?.paused) { window.speechSynthesis.resume(); setIsPaused(false) } }
+  useEffect(() => {
+    const handleVoiceReaderAction = (event) => {
+      if (!['read', 'repeat'].includes(event.detail?.action)) return
+      event.preventDefault()
+      if (!text.trim()) {
+        event.detail?.report?.('Add or upload text first. You can use the keyboard to enter or select a plain-text file.')
+        return
+      }
+      event.detail?.report?.('Reading your text now. I will resume voice commands when reading finishes.', { silent: true })
+      startReading(event.detail?.onComplete)
+    }
+    window.addEventListener('see4me:reader-action', handleVoiceReaderAction)
+    return () => window.removeEventListener('see4me:reader-action', handleVoiceReaderAction)
+  }, [startReading, text])
   return <main id="main-content"><PageFrame eyebrow="Assistive tool" title="Text Reader" intro="Read text aloud with your browser’s built-in speech synthesis. Text files are processed locally; image and PDF OCR are not available in this preview.">
     <div className="tool-workspace reader-workspace"><div className="reader-controls">
       <h2>Your text</h2>
@@ -1199,10 +1617,10 @@ function TextReader({ speak, stop }) {
     <label className="field-label" htmlFor="reader-text">Text to read</label>
     <textarea id="reader-text" className="reader-textarea" value={text} onChange={(event) => setText(event.target.value)} placeholder="Type or paste text here…" rows={9} />
     <div className="reader-buttons">
-      <button type="button" className="button button-primary" onClick={startReading}><Play size={17} /> Start speaking</button>
+      <button type="button" className="button button-primary" onClick={() => startReading()}><Play size={17} /> Start speaking</button>
       <button type="button" className="button button-secondary" onClick={pause} disabled={!isSpeaking || isPaused}><Pause size={17} /> Pause</button>
       <button type="button" className="button button-secondary" onClick={resume} disabled={!isPaused}><Play size={17} /> Resume</button>
-      <button type="button" className="button button-secondary" onClick={startReading} disabled={!text}><RotateCcw size={16} /> Repeat text</button>
+      <button type="button" className="button button-secondary" onClick={() => startReading()} disabled={!text}><RotateCcw size={16} /> Repeat text</button>
       <button type="button" className="button button-quiet" onClick={() => { stop(); setIsPaused(false); setIsSpeaking(false) }}><Square size={16} /> Stop</button>
       <button type="button" className="button button-quiet" onClick={() => { navigator.clipboard?.writeText(text).then(() => setFileMessage('Text copied to clipboard.')).catch((error) => setFileMessage(`Could not copy text: ${error.message}`)) }} disabled={!text}><FileText size={17} /> Copy text</button>
     </div>
@@ -1219,14 +1637,14 @@ function VoiceAssistant() {
       <div><h2>A patient, page-aware guide</h2><p>Speak a complete question, pause briefly, and SEE4ME will wait for your turn to finish before sending it. Interim words are shown as a preview, not submitted. Your current page and recent conversation provide context.</p></div>
       <button className="button button-primary voice-page-start" type="button" onClick={() => openAssistant('voice')}><Mic size={19} aria-hidden="true" /> Start a voice conversation</button>
     </section>
-    <div className="notice notice-info voice-provider-note"><CircleHelp size={19} aria-hidden="true" /><p>Conversational answers require a server-side <code>OPENAI_API_KEY</code>. If it is not configured, SEE4ME will explain that clearly. The microphone stays off until you choose Start Listening. You can use the keyboard fallback at any time.</p></div>
+    <div className="notice notice-info voice-provider-note"><CircleHelp size={19} aria-hidden="true" /><p>Local website commands work without an API key. Broader AI conversation requires optional server-side configuration. The microphone starts only after you choose Start Listening or Start Voice Guide and allow browser permission. Keyboard access remains available.</p></div>
     <section className="content-card voice-how-to">
       <h2>How to talk with SEE4ME</h2>
       <ol>
-        <li>On Home, choose Start Guided Experience. The guide speaks an introduction and asks permission before voice-command mode begins.</li>
-        <li>Answer yes by keyboard, or choose Answer by voice for a one-time yes/no response. Voice-command listening starts only after you say yes.</li>
-        <li>The guide reads examples first. Then speak naturally; interim words are previews, and a 2-second pause or Stop Listening finishes the turn.</li>
-        <li>After consent, voice-command mode listens again after each reply. Pause voice commands to use the keyboard; choose Resume voice commands to continue.</li>
+        <li>On Home, choose Start Voice Guide once and allow the browser microphone prompt. Permission is requested by the shared voice-recognition controller.</li>
+        <li>The guide speaks its introduction and command examples before listening for commands. Voice recognition does not start before browser permission.</li>
+        <li>Speak naturally; interim words are previews, and a 2-second pause or Stop Listening finishes each turn.</li>
+        <li>After each spoken reply, listening resumes automatically. Choose Pause voice commands; use keyboard to pause, or Resume voice commands to continue.</li>
         <li>Enable Speak answers aloud if you want spoken replies. Repeat Response, Pause, Resume, and Stop Speaking control playback.</li>
       </ol>
     </section>
@@ -1248,16 +1666,22 @@ function NavigationPage() {
   const [location, setLocation] = useState('')
   const [message, setMessage] = useState('')
   const [destination, setDestination] = useState(initialDestination)
+  const mapLinkRef = useRef(null)
   const [mapUrl, setMapUrl] = useState(() => initialDestination
     ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(initialDestination)}`
     : '')
+  const directionsUrl = useCallback((place, origin = location) => {
+    const params = new URLSearchParams({ api: '1', destination: place })
+    if (origin) params.set('origin', origin)
+    return `https://www.google.com/maps/dir/?${params.toString()}`
+  }, [location])
   const prepareDestination = useCallback((place) => {
     const cleanDestination = place.trim()
     if (!cleanDestination) return
     setDestination(cleanDestination)
-    setMapUrl(`https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(cleanDestination)}`)
+    setMapUrl(directionsUrl(cleanDestination))
     setMessage(`Google Maps route prepared for ${cleanDestination}. SEE4ME does not provide turn-by-turn directions.`)
-  }, [])
+  }, [directionsUrl])
   useEffect(() => {
     const handleVoiceDestination = (event) => {
       event.preventDefault()
@@ -1266,6 +1690,20 @@ function NavigationPage() {
     window.addEventListener('see4me:prepare-directions', handleVoiceDestination)
     return () => window.removeEventListener('see4me:prepare-directions', handleVoiceDestination)
   }, [prepareDestination])
+  useEffect(() => {
+    const handleVoiceOpenMap = (event) => {
+      event.preventDefault()
+      if (!mapUrl) {
+        event.detail?.requestDestination?.()
+        event.detail?.report?.('Please say a destination first. I will prepare a Google Maps route.')
+        return
+      }
+      mapLinkRef.current?.focus()
+      event.detail?.report?.(`The Google Maps route for ${destination} is ready. Activate the focused link to continue; your browser may require a direct action.`)
+    }
+    window.addEventListener('see4me:open-maps', handleVoiceOpenMap)
+    return () => window.removeEventListener('see4me:open-maps', handleVoiceOpenMap)
+  }, [destination, mapUrl])
   const locate = useCallback((report) => {
     if (!navigator.geolocation) {
       const error = 'Location is not supported by this browser.'
@@ -1301,7 +1739,7 @@ function NavigationPage() {
   const openMap = (event) => {
     event.preventDefault()
     if (!destination.trim()) { setMessage('Enter a destination before opening a map.'); return }
-    const routeUrl = `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(destination.trim())}`
+    const routeUrl = directionsUrl(destination.trim())
     setMapUrl(routeUrl)
     window.open(routeUrl, '_blank', 'noopener,noreferrer')
     setMessage('Opened your destination in Google Maps. Follow the mapping service’s instructions and use your usual mobility aids.')
@@ -1309,7 +1747,7 @@ function NavigationPage() {
   return <main id="main-content"><PageFrame eyebrow="Assistive tool" title="Navigation Assistance" intro="Check your browser location or open a destination in a mapping provider. SEE4ME does not provide turn-by-turn guidance or detect hazards.">
     <CapabilityNote>Do not rely on this page to avoid obstacles or assess route safety. It does not replace a mobility aid, trained assistance, or a dedicated navigation service.</CapabilityNote>
     <div className="content-card navigation-card"><div className="card-heading-icon"><LocateFixed size={21} /><h2>Current location</h2></div><p>Location is only requested after you choose Get my location or ask the Guide to find it. Your browser may ask for permission.</p><button type="button" className="button button-secondary" onClick={locate}><LocateFixed size={18} /> Get my location</button>{location && <p className="location-result">Coordinates: <strong>{location}</strong></p>}</div>
-    <form className="content-card destination-form" onSubmit={openMap}><label className="field-label" htmlFor="destination">Destination</label><p>Enter a place or ask the guide to prepare a Google Maps route. SEE4ME does not provide turn-by-turn instructions.</p><div className="destination-row"><input id="destination" value={destination} onChange={(event) => { setDestination(event.target.value); setMapUrl('') }} placeholder="For example, Central Library" /><button className="button button-primary" type="submit"><Navigation size={17} /> Open in Maps</button></div>{mapUrl && <a className="button button-secondary" href={mapUrl} target="_blank" rel="noreferrer">Open Google Maps route for {destination}</a>}</form>
+    <form className="content-card destination-form" onSubmit={openMap}><label className="field-label" htmlFor="destination">Destination</label><p>Enter a place or ask the guide to prepare a Google Maps route. SEE4ME does not provide turn-by-turn instructions.</p><div className="destination-row"><input id="destination" value={destination} onChange={(event) => { setDestination(event.target.value); setMapUrl('') }} placeholder="For example, Central Library" /><button className="button button-primary" type="submit"><Navigation size={17} /> Open in Maps</button></div>{mapUrl && <a ref={mapLinkRef} className="button button-secondary" href={mapUrl} target="_blank" rel="noreferrer">Open Google Maps route for {destination}</a>}</form>
     {message && <p className="inline-status" role="status">{message}</p>}
   </PageFrame></main>
 }
@@ -1407,7 +1845,7 @@ function Admin() {
 
 function AppContent() {
   const { speak, stop, rate, setRate, voices, voiceURI, setVoiceURI } = useSpeech()
-  const [theme, setTheme] = useState(() => window.matchMedia?.('(prefers-color-scheme: dark)').matches ? 'dark' : 'light')
+  const [theme, setTheme] = useState('dark')
   const child = (
     <Routes>
       <Route path="/" element={<Home />} /><Route path="/about" element={<About />} /><Route path="/features" element={<Features />} />

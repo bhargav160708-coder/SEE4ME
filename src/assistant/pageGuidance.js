@@ -2,16 +2,11 @@ import websiteKnowledge from './knowledge.js'
 
 const guidanceByPath = {
   '/': {
-    sections: ['The welcome section introduces SEE4ME and has a Start Guided Experience button that speaks a site introduction without starting the microphone.', 'The product hero links to the dashboard and About page. Below it are three design principles, a three-tool preview, and a notice about prototype limitations.'],
+    sections: ['Home has one Start Voice Guide button. After the short welcome, the guide listens for a spoken yes or no.'],
     controls: [
-      ['START GUIDED EXPERIENCE', 'opens the voice guide and speaks an introduction to the site; the microphone remains off.'],
-      ['Explore SEE4ME', 'opens the public dashboard.'],
-      ['Get to know us', 'opens About SEE4ME.'],
-      ['All features', 'opens the full feature list.'],
-      ['AI Vision Assistant, Text Reader, and Voice Assistant cards', 'open the corresponding tool pages.'],
-      ['What to expect', 'opens Help and Support for current capabilities and limitations.'],
+      ['START VOICE GUIDE', 'speaks a short welcome and consent question, then listens for your spoken answer. Accessible Yes and No buttons appear if voice input is unavailable.'],
     ],
-    permissions: ['No browser permission is needed to explore this page.'],
+    permissions: ['The browser may request microphone permission after the welcome, so it can hear your yes or no. Saying no stops listening.'],
     safety: ['SEE4ME is a prototype; the page does not provide image understanding or safety-critical guidance.'],
   },
   '/about': {
@@ -23,7 +18,7 @@ const guidanceByPath = {
   '/features': {
     sections: ['Five feature cards introduce the available assistive-tool pages.'],
     controls: [
-      ['AI Vision Assistant', 'opens the image preview page; AI image analysis is not connected.'],
+      ['AI Vision Assistant', 'opens local object recognition for uploaded or captured images.'],
       ['Text Reader', 'opens the local plain-text reader.'],
       ['Voice Assistant', 'opens the conversational assistant page.'],
       ['Navigation Assistance', 'opens location and map handoff tools.'],
@@ -69,7 +64,7 @@ const guidanceByPath = {
   '/dashboard': {
     sections: ['A preview notice explains that the dashboard is public and not personalized.', 'Five assistive-tool cards are followed by Help and Support and account-preview links.'],
     controls: [
-      ['AI Vision Assistant', 'opens image upload and camera preview; image analysis is unavailable.'],
+      ['AI Vision Assistant', 'opens image upload, camera capture, and local object recognition.'],
       ['Text Reader', 'opens the local plain-text reading tool.'],
       ['Voice Assistant', 'opens the page-aware conversational assistant.'],
       ['Navigation Assistance', 'opens location and Google Maps handoff controls.'],
@@ -81,13 +76,13 @@ const guidanceByPath = {
     safety: ['This is a public preview, not a personal or authenticated dashboard.'],
   },
   '/vision': {
-    sections: ['A capability notice explains that no image-understanding service is configured.', 'The image workspace contains upload and camera controls beside a local preview area. Voice commands such as “Take a picture” can request camera access and capture a preview.'],
+    sections: ['A capability notice describes local object recognition and its safety limitations.', 'The image workspace contains upload and camera controls beside a local preview area. A Remove image control appears after an image is selected. Voice commands such as “Take a picture” can request camera access and capture an image.'],
     controls: [
       ['Upload an image', 'selects an image up to 10 MB for a browser-only preview.'],
       ['Use camera', 'requests camera permission after activation; voice commands “open camera”, “take a picture”, “capture photo”, and “retake photo” operate the camera preview.'],
     ],
     permissions: ['Camera permission is requested only after you activate Use camera. Uploading an image requires no camera permission.'],
-    safety: ['No AI description, OCR, or obstacle detection is available. SEE4ME cannot identify the contents of a photo. The image remains in the browser and must not be used to assess safety.'],
+    safety: ['The browser-local model recognizes some common object classes but may be wrong. It does not read image text, assess obstacles or safety, or determine distance. The image remains in the browser; model weights download on first use.'],
   },
   '/reader': {
     sections: ['The reader workspace contains a plain-text upload control, an editable text area, and speech/copy controls.'],
@@ -122,7 +117,7 @@ const guidanceByPath = {
     controls: [
       ['Get my location', 'asks the browser for coordinates after activation.'],
       ['Destination', 'accepts a place or address; a voice-provided destination also fills this field.'],
-      ['Open in Maps', 'opens the entered destination in Google Maps.'],
+      ['Open in Maps', 'opens the entered destination in Google Maps. Say “open Google Maps” to focus the prepared route link.'],
     ],
     permissions: ['Location permission is requested only after you choose Get my location or ask the Guide to find your current location.'],
     safety: ['SEE4ME does not provide turn-by-turn directions, detect hazards, or guarantee a safe route. Follow your usual mobility practices.'],
@@ -187,7 +182,7 @@ const guidanceByPath = {
 const guidanceCentreInstructions = [
   'The Guidance Centre appears below the main navigation on every page.',
   'Option 1, Hear Instructions, speaks the purpose, sections, controls, permissions, and important notes for this page.',
-  'Option 2, Talk to Guide, opens the conversational panel. It does not activate the microphone; choose Start Listening when you are ready.',
+  'Option 2, Talk to Guide, opens the conversation and does not ask for microphone access. If voice commands are already on, they stay on; otherwise use the voice control or keyboard.',
   'Option 3, Repeat Instructions, repeats the current page guidance.',
   'Option 4, Available Options, reads the current buttons, links, fields, and their enabled or disabled states.',
   'Option 5, Stop Speaking, immediately stops browser speech.',
@@ -195,7 +190,7 @@ const guidanceCentreInstructions = [
   'Option 7, Go Home, opens the SEE4ME home page.',
 ].join(' ')
 
-export const routesWithAccessibilityCenter = new Set(websiteKnowledge.map(({ path }) => path))
+export const routesWithAccessibilityCenter = new Set(websiteKnowledge.map(({ path }) => path).filter((path) => path !== '/'))
 
 export function getPageInstructions(path, includeAccessibilityCenter = routesWithAccessibilityCenter.has(path)) {
   const page = websiteKnowledge.find((entry) => entry.path === path) || websiteKnowledge[0]
@@ -219,18 +214,14 @@ export function getPageInstructions(path, includeAccessibilityCenter = routesWit
         : page.path === '/sos'
           ? 'Voice access: You may ask to open this demonstration, but a separate explicit confirmation is always required. No alert is sent.'
           : page.path === '/reader'
-            ? 'Voice access: Say “Open Text Reader” to come here. Use the labeled upload control or keyboard to choose a plain-text file.'
+            ? 'Voice access: After text is entered or uploaded, say “start reading” or “repeat the text”. Use the labeled Pause or Stop controls while speech is playing.'
             : `Voice access: Ask “What can I do here?” for current controls, or say “Open ${page.name}” when you want to return to this page.`,
     safety,
   ].filter(Boolean).join(' ')
 }
 
 export function getWelcomeInstructions() {
-  return [
-    'Welcome to SEE4ME. I am your website guide. SEE4ME offers a photo preview, text reader, page-aware voice guide, browser location and Maps handoff, and a non-sending SOS demonstration.',
-    'Explore Dashboard, Features, About, AI Vision, Text Reader, Voice Assistant, Navigation Assistance, Help, and Emergency SOS. Accessibility Settings, Privacy, and Terms are also available. Account and Admin pages are previews only.',
-    'Speak naturally; the command examples are not exact phrases. The microphone stays off until you consent to voice commands. Keyboard navigation is always available.',
-  ].join(' ')
+  return 'Hi! Welcome to SEE4ME. I help you use this website with your voice. You can ask me to open pages, read text and guide you.'
 }
 
 export default guidanceByPath

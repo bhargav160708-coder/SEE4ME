@@ -4,10 +4,10 @@ import websiteKnowledge from './knowledge.js'
 const routeAliases = [
   ['/forgot-password', ['forgot password', 'password recovery', 'reset password']],
   ['/dashboard', ['dashboard', 'my tools', 'assistive tools']],
-  ['/vision', ['ai vision', 'vision assistant', 'image assistant', 'photo section', 'photo page', 'open photo', 'camera section', 'open camera', 'picture understanding', 'image understanding', 'describe an image', 'describe a photo']],
-  ['/reader', ['text reader', 'reading tool', 'reading option', 'document reader', 'read a document', 'read my document', 'read text', 'pdf reader', 'read a pdf', 'read pdf', 'where do i read', 'where do i upload my pdf', 'where do i upload my document', 'upload my pdf', 'upload pdf']],
+  ['/vision', ['ai vision', 'vision assistant', 'image assistant', 'photo section', 'photo page', 'open photo', 'photo', 'camera section', 'open camera', 'picture understanding', 'image understanding', 'describe an image', 'describe a photo']],
+  ['/reader', ['text reader', 'reading tool', 'reading option', 'document reader', 'read a document', 'read my document', 'read something', 'read this text', 'help me read this text', 'read text', 'pdf reader', 'read a pdf', 'read pdf', 'where do i read', 'where do i upload my pdf', 'where do i upload my document', 'upload my pdf', 'upload pdf']],
   ['/voice', ['voice assistant', 'conversational assistant', 'talk to guide', 'voice guide']],
-  ['/navigation', ['navigation assistance', 'directions', 'get directions', 'google maps', 'navigation tool']],
+  ['/navigation', ['navigation assistance', 'navigation page', 'navigation', 'directions', 'get directions', 'google maps', 'navigation tool']],
   ['/sos', ['emergency sos', 'emergency assistance', 'emergency help', 'sos']],
   ['/settings', ['accessibility settings', 'speech settings', 'settings', 'preferences', 'speech rate']],
   ['/register', ['registration', 'register', 'create an account', 'sign up']],
@@ -81,7 +81,8 @@ function findRouteMentions(text) {
 
 function isNavigationRequest(text) {
   return /\b(open|go to|navigate to|take me|bring me|show me|head to|visit|switch to|move me|let us go|lets go|can we go)\b/.test(text)
-    || /\b(i want|i need|id like|looking for)\b.*\b(use|open|visit|go to|read|upload|describe|change)\b/.test(text)
+    || /\b(i want|i need|id like|i would like|looking for)\b.*\b(use|open|visit|go to|read|upload|describe|change|see|view)\b/.test(text)
+    || /\b(help me|please)\b.*\bread\b/.test(text)
 }
 
 function routeFromRecentAssistant(history = []) {
@@ -107,7 +108,7 @@ function pageOverview(path) {
   const page = routeByPath.get(path) || routeByPath.get('/')
   const actions = page.actions.slice(0, 4).join('; ')
   const limitations = page.limitations?.[0]
-  return `You are on ${routeName(page.path)}. ${page.purpose} You can ${actions}.${limitations ? ` Important note: ${limitations}` : ''}`
+  return `You are on ${routeName(page.path)}. ${page.purpose} You can ${actions}.${limitations ? ` Important note: ${limitations}` : ''} Ask me to open a section or explain a specific action.`
 }
 
 function pageDetails(path, focusedControl) {
@@ -118,9 +119,9 @@ function pageDetails(path, focusedControl) {
       const normalizedLabel = normalize(label)
       return normalizedLabel.includes(normalizedControl) || normalizedControl.includes(normalizedLabel)
     })
-    if (match) return `You are focused on ${focusedControl}. ${match[1]} ${getPageInstructions(path)}`
+    if (match) return `You are focused on ${focusedControl}. ${match[1]}`
   }
-  return getPageInstructions(path)
+  return pageOverview(path)
 }
 
 function readerAnswer() {
@@ -143,6 +144,15 @@ function isPhotoCaptureRequest(text) {
     )
 }
 
+function isPhotoUploadRequest(text) {
+  return !/^(how|what|where|can|could|should|do|does|is|tell me|explain)\b/.test(text)
+    && /\b(upload|choose|select|browse|replace)\b.*\b(image|photo|picture)\b/.test(text)
+}
+
+function isPhotoRemoveRequest(text) {
+  return /\b(remove|delete|clear)\b.*\b(image|photo|picture|preview)\b/.test(text)
+}
+
 function requestedDestination(text) {
   const match = text.match(/\b(?:directions?|route)\s+(?:to|for)\s+(.+)$/)
     || text.match(/\b(?:to|towards|toward)\s+(.+)$/)
@@ -161,8 +171,31 @@ export function resolveLocalGuideIntent(question, context = {}) {
   const text = normalize(question)
   if (!text) return null
 
+  if (/\b(stop|pause|disable|turn off)\b.*\b(listening|voice commands|voice control)\b/.test(text)) {
+    return {
+      type: 'pause-listening',
+      response: 'Voice commands are paused. Choose Resume voice commands to continue.',
+    }
+  }
+
+  if (/\b(start|resume|enable|turn on)\b.*\b(listening|voice commands|voice control)\b/.test(text)) {
+    return {
+      type: 'start-listening',
+      response: 'Voice commands are resuming after this reply.',
+    }
+  }
+
+  if (context.path === '/reader') {
+    if (/^(repeat (the )?text|read (the )?text again|read it again)$/.test(text)) {
+      return { type: 'reader-action', action: 'repeat', response: 'Repeating the text.' }
+    }
+    if (/^(start reading|start speaking|(help me |please )?read (the |this |my )?(text|file|content|it)( aloud| out loud)?|read aloud)$/.test(text)) {
+      return { type: 'reader-action', action: 'read', response: 'Reading your text now.' }
+    }
+  }
+
   if (includesAny(text, [
-    /\b(stop speaking|stop talking|be quiet|thats enough|that is enough|quiet now|dont speak|do not speak|stop the speech)\b/,
+    /\b(stop speaking|stop talking|be quiet|please stop|stop please|stop it|thats enough|that is enough|quiet now|dont speak|do not speak|stop the speech)\b/,
     /^(stop|quiet|enough|be quiet)$/,
   ])) {
     return { type: 'stop', response: 'Okay, I stopped speaking.' }
@@ -196,13 +229,15 @@ export function resolveLocalGuideIntent(question, context = {}) {
     /\bwhat page\b.*\b(am i on|did i open|have i reached)\b/,
     /\bwhich page\b.*\b(am i on|did i open|have i reached)\b/,
     /\bwhere\b.*\b(have i reached|i have reached|did i end up|i am|am i|are we)\b/,
-    /\bwhich section\b.*\b(am i in|did i open)\b/,
+    /\bwhich section\b.*\b(am i in|did i open|have i reached|have i opened|did i reach)\b/,
+    /\bwhat can i do\b/,
+    /\bwhat should i do next\b/,
+    /\bi (do not|dont) know what to do here\b/,
   ])) {
     return { type: 'answer', response: pageOverview(context.path || '/') }
   }
 
   const asksForOptions = includesAny(text, [
-    /\bwhat can i do\b/,
     /\bwhat are (these|the|my) options\b/,
     /\bavailable options\b/,
     /\bwhat options\b/,
@@ -211,7 +246,6 @@ export function resolveLocalGuideIntent(question, context = {}) {
     /\blist (the )?(available )?(buttons|controls|options)\b/,
     /\bhow many\b.*\bbuttons\b/,
     /\bcount\b.*\bbuttons\b/,
-    /\bwhat (should|do) i do next\b/,
   ])
   if (asksForOptions) {
     return {
@@ -233,6 +267,8 @@ export function resolveLocalGuideIntent(question, context = {}) {
     /\bwhat do i do here\b/,
     /\bdo not understand this\b/,
     /\bdont understand this\b/,
+    /\bi did not understand\b/,
+    /\bi didnt understand\b/,
     /\bhelp me with this\b/,
     /\bi need help here\b/,
     /\bplease help\b/,
@@ -251,6 +287,33 @@ export function resolveLocalGuideIntent(question, context = {}) {
     }
   }
 
+  if (context.path === '/navigation' && /\b(open|start|launch|show)\b.*\b(google )?maps\b/.test(text)) {
+    return { type: 'open-maps', response: 'I will focus the prepared Google Maps route.' }
+  }
+
+  if (isPhotoUploadRequest(text)) {
+    if (context.path === '/vision') {
+      return {
+        type: 'photo-image-action',
+        action: 'upload',
+        response: 'I focused the Upload an image button. Activate it to open your device’s picker; browsers require a direct action for file access.',
+      }
+    }
+    return {
+      type: 'navigate',
+      route: '/vision',
+      response: 'Opening Photo. You can upload an image or take a photo there.',
+    }
+  }
+
+  if (context.path === '/vision' && isPhotoRemoveRequest(text)) {
+    return {
+      type: 'photo-image-action',
+      action: 'remove',
+      response: 'Removing the image from the preview.',
+    }
+  }
+
   if (isPhotoCaptureRequest(text)) {
     if (context.path === '/vision') {
       return {
@@ -262,7 +325,7 @@ export function resolveLocalGuideIntent(question, context = {}) {
     return {
       type: 'navigate',
       route: '/vision',
-      response: 'Opening Photo. Say “open camera” when you are ready; image analysis is unavailable.',
+      response: 'Opening Photo. Say “open camera” when you are ready. The browser can recognize some common objects but cannot assess safety.',
     }
   }
 
@@ -275,11 +338,12 @@ export function resolveLocalGuideIntent(question, context = {}) {
     && /\b(describe|analyse|analyze|what is in|what can you see|read the text in)\b.*\b(photo|picture|image)\b/.test(text)) {
     return {
       type: 'answer',
-      response: 'I can preview the image, but image understanding and OCR are not connected. I cannot identify or describe its contents.',
+      response: 'A local model checks the image for some common objects. See the result on the Photo page. It may be wrong, cannot read text, and cannot assess hazards or safety.',
     }
   }
 
-  const routes = findRouteMentions(text)
+  let routes = findRouteMentions(text)
+  if (routes.length > 1 && /\bhelp me\b/.test(text)) routes = routes.filter((path) => path !== '/help')
   if (routes.length > 1) {
     const choices = routes.map((path) => routeByPath.get(path)?.name).filter(Boolean)
     return { type: 'clarify', response: `Which section do you mean: ${choices.join(' or ')}?` }

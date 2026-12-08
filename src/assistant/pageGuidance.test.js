@@ -18,23 +18,30 @@ test('complete, page-specific guidance covers every known route', () => {
 })
 
 test('all routes explain the seven Guidance Centre controls in their actual order', () => {
-  assert.equal(routesWithAccessibilityCenter.size, 18)
+  assert.equal(routesWithAccessibilityCenter.size, 17)
+  assert.equal(routesWithAccessibilityCenter.has('/'), false)
   for (const route of routesWithAccessibilityCenter) {
     const instructions = getPageInstructions(route)
     const labels = ['Hear Instructions', 'Talk to Guide', 'Repeat Instructions', 'Available Options', 'Stop Speaking', 'Go Back', 'Go Home']
     const positions = labels.map((label, index) => instructions.indexOf(`Option ${index + 1}, ${label}`))
     assert.ok(positions.every((position) => position >= 0), route)
     assert.deepEqual(positions, [...positions].sort((first, second) => first - second), route)
-    assert.match(instructions, /does not activate the microphone/)
+    assert.match(instructions, /does not ask for microphone access/)
+    assert.match(instructions, /voice commands are already on/)
   }
 })
 
-test('welcome introduction identifies SEE4ME sections and manual microphone control', () => {
+test('Home instructions describe only the initial Start Voice Guide control', () => {
+  const instructions = getPageInstructions('/')
+
+  assert.match(instructions, /START VOICE GUIDE/)
+  assert.match(instructions, /listens for a spoken yes or no/)
+  assert.doesNotMatch(instructions, /Guidance Centre|Explore SEE4ME|All features/)
+})
+
+test('welcome introduction explains the product and keeps the microphone off until consent', () => {
   const instructions = getWelcomeInstructions()
-  for (const section of ['Dashboard', 'AI Vision', 'Text Reader', 'Voice Assistant', 'Navigation Assistance', 'Emergency SOS', 'Accessibility Settings', 'Privacy', 'Terms']) {
-    assert.match(instructions, new RegExp(section))
-  }
-  assert.match(instructions, /microphone stays off/)
+  assert.equal(instructions, 'Hi! Welcome to SEE4ME. I help you use this website with your voice. You can ask me to open pages, read text and guide you.')
 })
 
 test('voice page guidance names the voice-first and speech-output controls', () => {
@@ -45,4 +52,12 @@ test('voice page guidance names the voice-first and speech-output controls', () 
   assert.match(instructions, /Use keyboard instead/)
   assert.match(instructions, /Speak answers aloud/)
   assert.match(instructions, /Repeat Response, Pause, Resume, and Stop Speaking/)
+})
+
+test('Text Reader guidance explains voice actions and keyboard pause controls', () => {
+  const instructions = getPageInstructions('/reader')
+
+  assert.match(instructions, /start reading/)
+  assert.match(instructions, /repeat the text/)
+  assert.match(instructions, /Pause or Stop controls/)
 })

@@ -2,8 +2,8 @@ const websiteKnowledge = [
   {
     path: '/',
     name: 'Home',
-    purpose: 'Introduce SEE4ME and its assistive tools.',
-    actions: ['Start the guided experience', 'Explore the dashboard preview', 'Read About', 'Browse Features'],
+    purpose: 'Present a single Start Voice Guide entry point for exploring SEE4ME.',
+    actions: ['Hear the short welcome and consent question', 'Say yes or no when the guide listens', 'Use keyboard access if voice input is unavailable'],
     limitations: ['This is a public product preview; no account is needed to explore.'],
     links: ['/dashboard', '/about', '/features'],
   },
@@ -60,7 +60,7 @@ const websiteKnowledge = [
     name: 'AI Vision Assistant',
     purpose: 'Preview an image upload or capture a camera image.',
     actions: ['Upload an image up to 10 MB', 'Request camera access and capture a photo'],
-    limitations: ['No vision API is configured. The page cannot describe images, read text in images, or detect obstacles. Images remain in the browser preview.'],
+    limitations: ['A browser-local model can recognize some common object classes, but may misidentify or miss objects. It cannot read image text, assess obstacles or safety, or determine distance. The image stays in the browser; model weights download on first use.'],
     links: ['/reader', '/help'],
   },
   {

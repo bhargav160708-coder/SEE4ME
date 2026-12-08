@@ -1,8 +1,9 @@
-export const VOICE_CONSENT_QUESTION = 'May I start voice commands now?'
+export const VOICE_CONSENT_QUESTION = 'Would you like to start voice commands? Say yes or no.'
+
+export const VOICE_COMMANDS_READY = 'Great! You can ask me to open Photo, read text, give directions, explain a page, go back or return home. What would you like to do?'
 
 export const VOICE_COMMAND_GUIDANCE = [
-  'These are examples, not exact commands. Speak naturally. Page awareness: “Where am I?” Navigation: “Open Photo” or “Take me to directions.” Go back: “Take me back.” Home: “Go to home.” Page help: “Explain this page.” Repeat: “Say that again.” Stop speaking: “Please stop.” Photography: “Open camera” or “Take a picture.” Directions: “Help me find my destination.”',
-  'I ask for camera or location permission only when needed. Photos are not analysed. Directions open a Google Maps handoff, not turn-by-turn guidance.',
+  'Speak naturally: “Which page?”, “Open Photo”, “Explain this”, “Go back”, “Home”, “Read this”, or “Directions”. Ask me to repeat, stop speaking, open camera, take or retake a picture, or stop listening.',
 ].join(' ')
 
 export function resolveVoiceConsent(value) {

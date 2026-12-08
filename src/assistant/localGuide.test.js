@@ -10,6 +10,7 @@ test('natural page-location questions resolve to the current page locally', () =
     'Which page did I open?',
     'Can you tell me where I have reached?',
     'Which section is this?',
+    'Which section have I opened?',
     'Where have I reached?',
   ]) {
     const result = resolveLocalGuideIntent(question, pageContext)
@@ -22,7 +23,7 @@ test('different back and home phrasings resolve without an AI request', () => {
   for (const question of ['I do not want to stay here', 'I came here by mistake', 'Can we return?', 'How can I return?']) {
     assert.equal(resolveLocalGuideIntent(question, pageContext).type, 'back', question)
   }
-  for (const question of ['Take me to the beginning', 'Go to the home page', 'I want to return home', 'I want to start again']) {
+  for (const question of ['Take me to the beginning', 'Go to the home page', 'I want to return home', 'I want to start again', 'Let’s start again']) {
     const result = resolveLocalGuideIntent(question, pageContext)
     assert.equal(result.type, 'navigate', question)
     assert.equal(result.route, '/', question)
@@ -30,6 +31,14 @@ test('different back and home phrasings resolve without an AI request', () => {
 })
 
 test('page explanations and available controls use local page and live-control context', () => {
+  const unsure = resolveLocalGuideIntent('I do not know what to do here.', { path: '/reader' })
+  assert.match(unsure.response, /You are on Text Reader/)
+  assert.match(unsure.response, /Type or paste text/)
+
+  const pageHelp = resolveLocalGuideIntent('Explain this page.', { path: '/vision' })
+  assert.match(pageHelp.response, /You are on Photo/)
+  assert.match(pageHelp.response, /capture a camera image/)
+
   const options = resolveLocalGuideIntent('What are these options?', {
     path: '/reader',
     controls: [
@@ -48,6 +57,11 @@ test('page explanations and available controls use local page and live-control c
 test('a friendly greeting and speech controls work without a configured provider', () => {
   assert.match(resolveLocalGuideIntent('Hello', pageContext).response, /local guide/i)
   assert.equal(resolveLocalGuideIntent('That is enough', pageContext).type, 'stop')
+  assert.equal(resolveLocalGuideIntent('Please stop', pageContext).type, 'stop')
+  assert.equal(resolveLocalGuideIntent('Stop listening', pageContext).type, 'pause-listening')
+  assert.equal(resolveLocalGuideIntent('Pause voice commands', pageContext).type, 'pause-listening')
+  assert.equal(resolveLocalGuideIntent('Start listening', pageContext).type, 'start-listening')
+  assert.equal(resolveLocalGuideIntent('Resume voice commands', pageContext).type, 'start-listening')
 
   const repeated = resolveLocalGuideIntent('Can you say that again?', {
     ...pageContext,
@@ -55,6 +69,31 @@ test('a friendly greeting and speech controls work without a configured provider
   })
   assert.equal(repeated.type, 'repeat')
   assert.equal(repeated.response, 'You are on the Dashboard.')
+})
+
+test('natural requests to capture a photo are treated as camera actions', () => {
+  for (const phrase of ['I want to capture a picture', 'Could you take a photo', 'Retake the image']) {
+    const result = resolveLocalGuideIntent(phrase, { path: '/vision' })
+    assert.equal(result.type, 'camera-action', phrase)
+    assert.equal(result.action, 'capture', phrase)
+  }
+})
+
+test('Text Reader voice commands read or repeat available text locally', () => {
+  for (const phrase of ['Start reading', 'Read my text aloud', 'Help me read this text']) {
+    const result = resolveLocalGuideIntent(phrase, { path: '/reader' })
+    assert.equal(result.type, 'reader-action', phrase)
+    assert.equal(result.action, 'read', phrase)
+  }
+  const repeat = resolveLocalGuideIntent('Repeat the text', { path: '/reader' })
+  assert.equal(repeat.type, 'reader-action')
+  assert.equal(repeat.action, 'repeat')
+  assert.equal(resolveLocalGuideIntent('Start reading', pageContext), null)
+  for (const phrase of ['I want to read something', 'Help me read this text']) {
+    const openReader = resolveLocalGuideIntent(phrase, pageContext)
+    assert.equal(openReader.type, 'navigate')
+    assert.equal(openReader.route, '/reader')
+  }
 })
 
 test('clear destinations navigate locally while information questions do not', () => {
@@ -117,6 +156,8 @@ test('photo commands open the camera page or request the camera action in place'
   assert.equal(openPhoto.type, 'navigate')
   assert.equal(openPhoto.route, '/vision')
   assert.match(openPhoto.response, /Opening Photo/)
+  assert.equal(resolveLocalGuideIntent('Go to photo', pageContext).route, '/vision')
+  assert.equal(resolveLocalGuideIntent('I want to see a photo', pageContext).route, '/vision')
 
   for (const phrase of ['Open the camera', 'Capture an image', 'Take another picture', 'Retake the photo']) {
     const camera = resolveLocalGuideIntent(phrase, { path: '/vision' })
@@ -124,12 +165,30 @@ test('photo commands open the camera page or request the camera action in place'
     assert.equal(camera.action, phrase === 'Open the camera' ? 'open' : 'capture', phrase)
   }
 
-  const unavailableAnalysis = resolveLocalGuideIntent('Describe this photo', { path: '/vision' })
-  assert.equal(unavailableAnalysis.type, 'answer')
-  assert.match(unavailableAnalysis.response, /not connected|unavailable/i)
+  const imageGuidance = resolveLocalGuideIntent('Describe this photo', { path: '/vision' })
+  assert.equal(imageGuidance.type, 'answer')
+  assert.match(imageGuidance.response, /local model|common objects/i)
+  assert.match(imageGuidance.response, /cannot assess hazards or safety/i)
+})
+
+test('photo upload and removal use the existing preview controls, and Navigation has a natural alias', () => {
+  const navigation = resolveLocalGuideIntent('Go to Navigation', pageContext)
+  assert.equal(navigation.type, 'navigate')
+  assert.equal(navigation.route, '/navigation')
+
+  const upload = resolveLocalGuideIntent('Upload an image', { path: '/vision' })
+  assert.equal(upload.type, 'photo-image-action')
+  assert.equal(upload.action, 'upload')
+
+  const remove = resolveLocalGuideIntent('Remove the photo', { path: '/vision' })
+  assert.equal(remove.type, 'photo-image-action')
+  assert.equal(remove.action, 'remove')
 })
 
 test('direction requests ask for a destination or prepare an honest map handoff', () => {
+  const openMaps = resolveLocalGuideIntent('Open Google Maps', { path: '/navigation' })
+  assert.equal(openMaps.type, 'open-maps')
+
   const ask = resolveLocalGuideIntent('Where should I go?', pageContext)
   assert.equal(ask.type, 'navigate')
   assert.equal(ask.route, '/navigation')
